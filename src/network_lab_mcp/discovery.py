@@ -81,7 +81,7 @@ DISCOVERY_MAX_WORKERS = 8
 # detection and the smallest reliable IOS XR hostname source (see
 # "Local hostname collection" in docs/architecture.md): no separate
 # `show running-config | include hostname` query is needed.
-_IOSXR_PROMPT_RE = re.compile(r"RP/\S+/CPU\d+:(?P<hostname>[^#\s]+)#\s*$", re.MULTILINE)
+_IOSXR_PROMPT_RE = terminal.IOSXR_PROMPT_RE
 # The password-prompt regex itself is shared SSOT: see
 # terminal.PASSWORD_PROMPT_RE's own docstring -- OpenSSH's client-side
 # prompt text is identical regardless of caller, so there is exactly one
@@ -96,6 +96,11 @@ _IOSXR_PROMPT_RE = re.compile(r"RP/\S+/CPU\d+:(?P<hostname>[^#\s]+)#\s*$", re.MU
 # re.compile() call -- it must be re-applied on the combined pattern too.
 _LOGIN_WAIT_RE = re.compile(
     f"(?:{terminal.PASSWORD_PROMPT_RE.pattern})|(?:{_IOSXR_PROMPT_RE.pattern})", re.MULTILINE
+)
+
+# Telnet-only variant: IOS XR over Telnet prompts "Username:" first.
+_LOGIN_WAIT_TELNET_RE = re.compile(
+    f"(?:{terminal.USERNAME_PROMPT_RE.pattern})|(?:{_LOGIN_WAIT_RE.pattern})", re.MULTILINE
 )
 
 # Classic-IOS-style exec prompt, e.g. "LegacyRouter#" or "LegacyRouter>" -- shared by
@@ -347,9 +352,26 @@ def _login(device_id: str, device_config: dict) -> str:
     StrictHostKeyChecking=yes (terminal._build_transport_command()), so an
     unknown or changed key stops Discovery before any credential is sent."""
     _open_bootstrap(device_id, device_config)
-    text = _wait_first(device_id, device_config, _LOGIN_WAIT_RE)
+    # IOS XR over Telnet shows "Username:" before "Password:". Only a Telnet
+    # login waits for (and answers) it; an SSH login keeps the original
+    # pattern, so an unexpected "Username:" over SSH is never answered.
+    telnet = device_config.get("transport") == "telnet"
+    text = _wait_first(device_id, device_config, _LOGIN_WAIT_TELNET_RE if telnet else _LOGIN_WAIT_RE)
     text = _answer_jump_stage(device_id, device_config, text, _IOSXR_PROMPT_RE)
     last_line = _last_nonblank_line(text)
+    if telnet and _USERNAME_PROMPT_RE.search(last_line):
+        username = device_config.get("username")
+        if not username:
+            raise DeviceCollectionError(
+                f"Device '{device_id}': a username prompt appeared but no username is configured in "
+                "the active access-info definition."
+            )
+        _require_trusted_hops(device_id)
+        terminal.send_secret_to_bootstrap(device_id, str(username))
+        text = terminal.wait_for_bootstrap_pattern(
+            device_id, _LOGIN_WAIT_TELNET_RE, LOGIN_TIMEOUT_SECONDS, baseline_text=text
+        )
+        last_line = _last_nonblank_line(text)
     if terminal.PASSWORD_PROMPT_RE.search(last_line):
         password = _resolve_login_password(device_id, device_config, last_line)
         _require_trusted_hops(device_id)

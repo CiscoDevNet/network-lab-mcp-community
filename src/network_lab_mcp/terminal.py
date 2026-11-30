@@ -120,6 +120,8 @@ SSH_HOP_PASSWORD_PROMPT_RE = re.compile(r"(?P<hop_user>[^\s@]+)@(?P<hop_host>[^\
 # the Telnet authentication section below), never a generic CLI parser.
 USERNAME_PROMPT_RE = re.compile(r"[Uu]sername:\s*$", re.MULTILINE)
 IOS_STYLE_PROMPT_RE = re.compile(r"^(?P<hostname>[\w.-]+)[#>]\s*$", re.MULTILINE)
+# IOS XR exec prompt, e.g. "RP/0/RP0/CPU0:R1#" (SSOT; discovery aliases it).
+IOSXR_PROMPT_RE = re.compile(r"RP/\S+/CPU\d+:(?P<hostname>[^#\s]+)#\s*$", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -1540,9 +1542,13 @@ _TELNET_AUTH_FAILURE_RE = re.compile(
 # optional.
 _TELNET_MANAGED_LOGIN_WAIT_RE = re.compile(
     f"(?:{USERNAME_PROMPT_RE.pattern})|(?:{PASSWORD_PROMPT_RE.pattern})|(?:{IOS_STYLE_PROMPT_RE.pattern})|"
-    f"(?:{_TELNET_AUTH_FAILURE_RE.pattern})",
+    f"(?:{IOSXR_PROMPT_RE.pattern.replace('(?P<hostname>', '(')})|(?:{_TELNET_AUTH_FAILURE_RE.pattern})",
     re.MULTILINE | re.IGNORECASE,
 )
+
+
+def _is_iosxr_device(device_config: dict) -> bool:
+    return str(device_config.get("type") or "").strip().lower().replace("-", "").replace("_", "") == "iosxr"
 
 
 def _authenticate_managed_telnet_session(
@@ -1630,6 +1636,8 @@ def _authenticate_managed_telnet_session(
     settled_last_line = _last_nonblank_line(settled)
     if IOS_STYLE_PROMPT_RE.search(settled_last_line):
         return  # success -- reached the device's own exec prompt
+    if _is_iosxr_device(device_config) and IOSXR_PROMPT_RE.search(settled_last_line):
+        return  # success -- reached the IOS XR exec prompt (device type is configured as iosxr)
     if PASSWORD_PROMPT_RE.search(settled_last_line):
         # The same prompt reappeared -- the password was rejected. Never
         # send it again: one attempt per call.

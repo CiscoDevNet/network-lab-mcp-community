@@ -221,3 +221,10 @@ def test_topology_changes_counts_added_updated_retained_and_l3():  # C11
     assert (changes.links_added, changes.links_retained) == (1, 1)
     assert (changes.interfaces_added, changes.interfaces_updated, changes.interfaces_retained) == (1, 1, 1)
     assert changes.changed
+
+
+def test_iosxe_ten_spelling_updates_the_stored_te_interface_instead_of_duplicating():
+    existing = {"devices": {"SW1": {"type": "iosxe", "interfaces": {"Te1/1/1": _iface("10.0.0.1")}}}}
+    result = _result({"SW1": {"type": "iosxe", "interfaces": {"Ten 1/1/1": _iface("10.0.0.2")}}})
+    interfaces = build_discovery_candidate(result, existing)["devices"]["SW1"]["interfaces"]
+    assert len(interfaces) == 1 and next(iter(interfaces.values()))["ipv4_address"] == "10.0.0.2"

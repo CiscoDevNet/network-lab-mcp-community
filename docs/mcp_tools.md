@@ -168,7 +168,7 @@ Once the session exists, this tool also **completes target authentication
 automatically** using the resolved access-info's own private credentials,
 for either transport: an SSH password prompt from the target device itself
 (never a jump host's own prompt — that hop must use non-interactive
-key/agent authentication), or a classic-IOS-style Telnet `Username:`/
+key/agent authentication), or a classic-IOS-style or IOS XR Telnet `Username:`/
 `Password:` sequence. Key/agent SSH authentication that succeeds without
 ever showing a password prompt is unaffected. Before the connection starts,
 an SSH hop (device or jump host) of this access-info device that is not yet

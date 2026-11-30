@@ -945,6 +945,13 @@ prompt/failure text from leaking into each other.
   `terminal_open()` supports, and preserves "Claude reads the pane" for
   anything this cannot resolve on its own (a host-key confirmation prompt,
   a device-CLI-level interaction).
+- **IOS XR over Telnet.** IOS XR prints `User Access Verification` and
+  `Username:` before `Password:` and ends at `RP/<rack>/<slot>/CPU<n>:<host>#`
+  (`terminal.IOSXR_PROMPT_RE`, shared with Discovery). Discovery's `_login()`
+  answers `Username:` only when the transport is `telnet` (once, then the
+  password once); over SSH an unexpected `Username:` is never answered. The
+  managed Telnet login accepts the XR prompt as "login complete" only when the
+  device `type` is `iosxr`. Verified against a real IOS XR lab device (Telnet).
 - **Narrowly device-shaped (Telnet), by design.** Unlike SSH, Telnet has no
   client-side wrapping text to recognize generically -- login is a plain
   conversation with the device itself. This deliberately does not
@@ -1231,7 +1238,10 @@ checks.
 
 A name is split by a strict grammar into a type token and an identifier, then the
 token is looked up by exact (case-insensitive) match. `Tw` and `Twe` can therefore
-never be confused. Aliases carry an evidence class (`DOCUMENTED`, `OBSERVED`,
+never be confused. `Ten` (IOS XE CDP short name, e.g. `Ten 1/1/1`) is an `OBSERVED`
+alias of the 10GE type restricted to an IOS XE owner, based on a real device whose
+LLDP (`Te1/1/1`) and CDP (`Ten 1/1/1`) entries named the same neighbor and remote
+port; for IOS XR or an unknown owner it stays unknown/ambiguous. Aliases carry an evidence class (`DOCUMENTED`, `OBSERVED`,
 `LEGACY`; unverified aliases are not in the active registry) and, where needed, an
 *owner-OS* condition. The owner OS is used because it survives a save/reload (the
 topology's device `type`); the observing OS, protocol and local/remote field are

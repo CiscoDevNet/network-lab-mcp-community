@@ -93,7 +93,10 @@ REGISTRY: tuple[TypeEntry, ...] = (
     TypeEntry("10ge", "ethernet", (
         _a("te", "LEGACY", legacy="TenGigabitEthernet"),
         _a("tengigabitethernet", "LEGACY", legacy="TenGigabitEthernet"),
-        _a("tengige", "DOCUMENTED"))),
+        _a("tengige", "DOCUMENTED"),
+        # Ten: IOS XE CDP "Local Intrfce"/"Port ID" short name ("Ten 1/1/1"),
+        # observed alongside LLDP "Te1/1/1" for the same neighbor and remote port.
+        _a("ten", "OBSERVED", os=("iosxe",)))),
     TypeEntry("25ge", "ethernet", (
         _a("twentyfivegige", "DOCUMENTED"),
         # TF: IOS XR short name (documented); observed as the Remote Port ID

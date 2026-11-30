@@ -211,3 +211,20 @@ def test_reciprocal_mismatch_across_spellings_is_a_conflict():
     ]
     links, conflicts = reconcile_links(resolved)
     assert links == [] and len(conflicts) == 1
+
+
+def test_iosxe_ten_cdp_spelling_and_te_lldp_spelling_are_one_link_without_warnings():
+    types = {"L3SW2": "iosxe", "R6": "iosxr"}
+    resolved = [
+        (_obs("lldp", "L3SW2", "Te1/1/1", "TenGigE0/0/2/3"), "R6"),
+        (_obs("cdp", "L3SW2", "Ten 1/1/1", "TenGigE0/0/2/3"), "R6"),
+    ]
+    links, conflicts, diagnostics, deferred = discovery.reconcile_links_detailed(resolved, types)
+    assert conflicts == [] and diagnostics == [] and deferred == 0
+    assert len(links) == 1
+
+
+def test_ten_is_still_unknown_for_a_non_iosxe_owner_and_is_deferred():
+    resolved = [(_obs("cdp", "R1", "Ten 1/1/1", "TenGigE0/0/2/3"), "R6")]
+    links, _c, diagnostics, deferred = discovery.reconcile_links_detailed(resolved, {"R1": "iosxr", "R6": "iosxr"})
+    assert links == [] and deferred == 1 and diagnostics

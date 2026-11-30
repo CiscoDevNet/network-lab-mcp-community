@@ -258,3 +258,22 @@ def test_result_is_immutable():
     result = ii.normalize("Te0/0/0/3", ctx("iosxr"))
     with pytest.raises(dataclasses.FrozenInstanceError):
         result.raw_name = "x"
+
+
+def test_ten_is_a_10ge_alias_for_iosxe_owners_only():
+    for raw in ("Ten 1/1/1", "Ten1/1/1", "ten 1/1/1", "TEN  1/1/1"):
+        assert ident(raw, "iosxe") == ("10ge", "1/1/1"), raw
+    assert ident("Ten 1/1/1", "iosxe") == ident("Te1/1/1", "iosxe") == ident("TenGigabitEthernet1/1/1", "iosxe")
+    assert ii.normalize("Ten 1/1/1", ctx("iosxr")).status is S.UNKNOWN_TYPE
+    assert ii.normalize("Ten 1/1/1", ctx("ios")).status is S.UNKNOWN_TYPE
+    assert ii.normalize("Ten 1/1/1", ctx(None)).status is S.AMBIGUOUS
+    alias = next(a for e in ii.REGISTRY for a in e.aliases if a.name == "ten")
+    assert alias.evidence == "OBSERVED" and alias.os == frozenset({"iosxe"})
+    ii.validate_registry(ii.REGISTRY)
+
+
+def test_ten_stays_distinct_from_te_twe_tw_other_types():
+    assert ident("Ten 1/1/1", "iosxe")[0] == "10ge"
+    assert ident("Twe 1/1/1", "iosxe")[0] == "25ge"
+    assert ident("Tw1/1/1", "iosxe")[0] == "twogigabitethernet"
+    assert ident("Ten 1/1/1", "iosxe") != ident("Twe 1/1/1", "iosxe")
