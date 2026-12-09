@@ -247,10 +247,10 @@ Connection drop: PARTIAL via stop (reason session_ended). Intentional exit: PART
 PARTIAL(terminal_close). MCP restart: state from file. tmux server death: pid not running -> B -> PARTIAL
 (tmux_session_lost). Log deleted/replaced/truncated: SOURCE_LOG_* non-retryable. Disk full: WRITE_FAILED retryable.
 Corrupt state: STATE_CORRUPTED; no overwrite; log deletion for that device refused; terminal operations unaffected.
-Administrator recovery (no tool/CLI added): stop all MCP/CLI processes, back up `logs/recording/<hash>.json` (and note
+Administrator recovery: see [terminal_recording_recovery.md](terminal_recording_recovery.md) (the summary here: stop all MCP/CLI processes, back up `logs/recording/<hash>.json` (and note
 `.lock`), check recording_id, spans, source log and temp/published files, record the decision, then move the state file
 aside (never delete the lock file or the source log, never delete a state file as a shortcut). Stray
-`.network-lab-recording-*.tmp` files are removed by hand only after checking the recording_id against the state.
+`.network-lab-recording-*.tmp` files are removed by hand only after checking the recording_id against the state.)
 
 ## 11. Acceptance and verification
 

@@ -407,7 +407,7 @@ needed), `UNRESOLVED_RECORDING` (a failed save can be retried with `stop`), `ACK
 `SESSION_IDENTITY_MISMATCH`, `AUTHENTICATION_NOT_CONFIRMED`, `LEGACY_SESSION_UNSUPPORTED`, `BOUNDARY_UNVERIFIED` (the
 tmux server/session/log could not be shown to be gone or alive: check them, then `stop` again; nothing changed),
 `STATE_WRITE_FAILED`, and `STATE_CORRUPTED` / `RECOVERY_REQUIRED` (administrator action; do not overwrite or clear
-anything, report to the user: see the design document). `retryable=true` means the same fixed span can be saved again.
+anything, report to the user: see [terminal_recording_recovery.md](terminal_recording_recovery.md)). `retryable=true` means the same fixed span can be saved again.
 
 **Interaction with the terminal.** `terminal_send`, plain `terminal_read`, `terminal_list`, `monitor`, `terminal_close`
 and session re-creation are never refused or meaningfully delayed by Recording. `terminal_close`/re-creation wait at

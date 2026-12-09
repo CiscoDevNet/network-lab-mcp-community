@@ -84,7 +84,11 @@ point = cfg.get("crash")
 def fault(name):
     if name == point:
         os._exit(77)
+    if name == cfg.get("pause_at"):
+        time.sleep(cfg["pause"])
 recording._fault_point = fault
+while cfg.get("at") and time.time() < cfg["at"]:
+    time.sleep(0.002)
 if cfg.get("hold"):
     lock = recording.RecordingLock(cfg["device"], 0).acquire()
     print("LOCKED" if lock.held else "NOLOCK", flush=True)
@@ -95,12 +99,16 @@ print(json.dumps(res), flush=True)
 """
 
 
-def child(device: str, rec: dict | None, *, crash: str | None = None, hold: float | None = None, wait=True):
+def child(
+    device: str, rec: dict | None, *, crash: str | None = None, hold: float | None = None, wait=True,
+    at: float | None = None, pause_at: str | None = None, pause: float = 0.0,
+):
     """Run a Recording operation in a separate Python process (separate lock
     registry, real flock), optionally dying hard at a named fault point."""
     cfg = {
         "socket": terminal.TMUX_SOCKET_NAME, "logs": str(terminal.LOGS_ROOT), "state": str(recording.STATE_ROOT),
         "device": device, "rec": rec, "crash": crash, "hold": hold,
+        "at": at, "pause_at": pause_at, "pause": pause,
     }
     proc = subprocess.Popen(
         [sys.executable, "-c", _CHILD % {"src": _SRC}, json.dumps(cfg)],

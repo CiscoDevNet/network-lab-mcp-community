@@ -1,0 +1,165 @@
+{
+ "get_active_topology": {
+  "description": "Return the currently active lab topology: where the work is performed and\nwhich devices and links exist. Settings and the topology YAML are reloaded\nfrom disk on every call, so editing lab/settings.yaml takes effect\nimmediately without restarting this server.",
+  "input": {
+   "properties": {},
+   "title": "get_active_topologyArguments",
+   "type": "object"
+  },
+  "output": null
+ },
+ "get_execution_instructions": {
+  "description": "Return the operating principles, the active scenario, and the active\nreference knowledge for the current task: how to behave, what to\naccomplish, and what reusable knowledge is available. Also returns\nmetadata-only catalogs (name + description) of every stored scenario\nand reference, so existing knowledge can be discovered and reused.\nOptional `inspect_scenarios` / `inspect_references` (lists of stored\ndefinition names from those catalogs) additionally return the full\ncontent of those definitions, read-only: inspecting never activates or\nchanges anything, and unknown names fail the call. Definition changes\nare not made through MCP; propose them and a human reviews and commits\nthem in the CLI. Reloaded from disk on every call.",
+  "input": {
+   "properties": {
+    "inspect_references": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Inspect References"
+    },
+    "inspect_scenarios": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Inspect Scenarios"
+    }
+   },
+   "title": "get_execution_instructionsArguments",
+   "type": "object"
+  },
+  "output": null
+ },
+ "terminal_close": {
+  "description": "Close a device's managed production terminal session. Only ever targets\nthe production session namespace; cannot affect validation sessions.\nDeliberately does not require the device to still be present in the\nactive topology, so a stale session left over from before the active\ntopology changed can always be closed.",
+  "input": {
+   "properties": {
+    "device": {
+     "title": "Device",
+     "type": "string"
+    }
+   },
+   "required": [
+    "device"
+   ],
+   "title": "terminal_closeArguments",
+   "type": "object"
+  },
+  "output": null
+ },
+ "terminal_list": {
+  "description": "List every currently managed production terminal session,\nregardless of whether each device is still present in the active\ntopology -- including a stale session left over from before the\nactive topology changed, so it remains visible and closeable via\nterminal_close() even though terminal_send()/terminal_read() will\nrefuse to use it. Local validation sessions are never included,\nregardless of whether a device happens to be named similarly to a\nvalidation identifier.",
+  "input": {
+   "properties": {},
+   "title": "terminal_listArguments",
+   "type": "object"
+  },
+  "output": null
+ },
+ "terminal_open": {
+  "description": "Open (or reuse) a terminal session for a device in the active topology,\nlaunching ssh or telnet inside a dedicated tmux environment. The active\ntopology is reloaded from disk before opening the session. An\ninteractive login prompt from the device itself is answered\nautomatically using the active access-info definition's own private\ncredentials, once it can be safely confirmed to belong to the target\ndevice (never a jump host) -- credentials are never returned by this\ntool or any other. This works for SSH (the client's own password\nprompt) and for Telnet (a classic-IOS-style Username:/Password:\nsequence); which one applies depends on the device's own configured\ntransport. A host-key confirmation prompt, or any other situation this\ncannot safely resolve on its own, is still left for\nterminal_read()/terminal_send() to handle interactively.",
+  "input": {
+   "properties": {
+    "device": {
+     "title": "Device",
+     "type": "string"
+    }
+   },
+   "required": [
+    "device"
+   ],
+   "title": "terminal_openArguments",
+   "type": "object"
+  },
+  "output": null
+ },
+ "terminal_read": {
+  "description": "Capture recent terminal output for a device, so the caller can inspect\nthe current prompt, command output, a password/interactive prompt, paging\nstate, or unexpected errors. `lines` limits how much recent scrollback is\nreturned (default 100); the underlying tmux session retains a much larger\nhistory buffer. The device must still be present in the active topology,\nreloaded from disk on every call -- an already-open session does not\nstay readable if the active topology changes to no longer include this\ndevice.",
+  "input": {
+   "properties": {
+    "device": {
+     "title": "Device",
+     "type": "string"
+    },
+    "lines": {
+     "default": 100,
+     "title": "Lines",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "device"
+   ],
+   "title": "terminal_readArguments",
+   "type": "object"
+  },
+  "output": null
+ },
+ "terminal_send": {
+  "description": "Send input to a device's open terminal session. The device must\nstill be present in the active topology, reloaded from disk on every\ncall -- an already-open session does not stay usable if the active\ntopology changes to no longer include this device.\n\nExecution order is fixed and deterministic: if `text` is given it is sent\nliterally first, then any `keys` (e.g. \"C-c\", \"Tab\", \"Up\") are sent in the\nsupplied order, then Enter is sent last if `enter` is true. Nothing is\ndeduplicated: passing keys=[\"Enter\"] together with enter=true sends Enter\ntwice. `text` is delivered to the pane without ever passing through a\nsubprocess's own argv or appearing in an error message, and this MCP\nserver does not separately log or echo it back in any tool result. It\nis not hidden from the device's own terminal transcript, though: this\nproject intentionally records the raw pane output via tmux pipe-pane\n(see `show logging`), and if the remote endpoint echoes back what it\nreceived, that echo may naturally appear in that transcript like any\nother terminal output.",
+  "input": {
+   "properties": {
+    "device": {
+     "title": "Device",
+     "type": "string"
+    },
+    "enter": {
+     "default": false,
+     "title": "Enter",
+     "type": "boolean"
+    },
+    "keys": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Keys"
+    },
+    "text": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Text"
+    }
+   },
+   "required": [
+    "device"
+   ],
+   "title": "terminal_sendArguments",
+   "type": "object"
+  },
+  "output": null
+ }
+}

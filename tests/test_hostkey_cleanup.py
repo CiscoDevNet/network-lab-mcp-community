@@ -101,7 +101,10 @@ def run_inner(tmp_path, select: str, *, kill_after: float | None = None, sig=sig
     cmd = [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", str(inner),
            "--basetemp", str(base), "-c", "/dev/null", str(inner / "test_inner.py"), "-k", select]
     proc = subprocess.Popen(cmd, cwd=str(inner), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            start_new_session=True)
+                            start_new_session=True,
+                            # a parent started as a background job (shell `&`) has SIGINT ignored and a child would
+                            # inherit that; this test models an interactive Ctrl-C, so the child gets the default
+                            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
     if kill_after is None:
         out, _ = proc.communicate(timeout=120)
     else:

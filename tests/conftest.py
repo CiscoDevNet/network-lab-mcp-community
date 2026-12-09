@@ -168,6 +168,22 @@ def _isolated_recording_state_root(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _repository_recording_state_untouched():
+    """Safety net: no test may create or change anything in the repository's
+    own logs/recording (a test that undid the isolation above once did)."""
+    from network_lab_mcp import recording
+
+    real = recording.terminal._REPO_ROOT / "logs" / "recording"
+
+    def listing():
+        return sorted((p.name, p.stat().st_mtime_ns) for p in real.iterdir()) if real.is_dir() else None
+
+    before = listing()
+    yield
+    assert listing() == before, "a test touched the repository's logs/recording (isolation broken)"
+
+
+@pytest.fixture(autouse=True)
 def _isolated_terminal_logs_root(monkeypatch, tmp_path_factory):
     """Point `terminal.LOGS_ROOT` at a per-test temporary directory so no
     test can write session logs into the repository's own `logs/`. Tests

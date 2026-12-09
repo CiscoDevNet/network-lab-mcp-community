@@ -247,7 +247,8 @@ never contain recorded content. State and lock files live in `logs/recording/` (
 process running as the same OS user, power loss and non-local/sync filesystems are outside what this guarantees. Log
 deletion is refused for logs an unfinished recording needs, while a recording lock is busy and when the recording
 state is unreadable. A leftover `.network-lab-recording-<id>-<attempt>.tmp` file after a crash is cleaned up by the
-recovery of that recording; unowned ones are only reported, never deleted automatically.
+recovery of that recording; unowned ones are only reported, never deleted automatically. Administrator procedures for
+stuck or damaged recordings: [terminal_recording_recovery.md](docs/terminal_recording_recovery.md).
 
 ## 9. SSH
 

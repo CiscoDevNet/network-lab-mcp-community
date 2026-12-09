@@ -792,6 +792,7 @@ Avoid `--showlocals` when tests could access real credentials.
 - [Connection architecture: OpenSSH, tmux, and Telnet](docs/connection_architecture.md)
 - [MCP tool contract](docs/mcp_tools.md)
 - [Terminal Recording design](docs/terminal_recording_design.md)
+- [Terminal Recording administrator recovery](docs/terminal_recording_recovery.md)
 - [Human CLI reference](docs/cli_reference.md)
 - [Scenario and Reference format](docs/scenario_format.md)
 - [Security policy](SECURITY.md)

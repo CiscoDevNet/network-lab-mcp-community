@@ -27,8 +27,13 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv(recording.ROOTS_ENV, str(work))
     rs.fast_sync(monkeypatch)
     monkeypatch.setattr(lab, "verify_device_in_active_topology", lambda d: None)
+    real_run = terminal._run
+    real_socket = terminal.TMUX_SOCKET_NAME
     yield work
-    monkeypatch.undo()  # a test may have faked terminal._run: restore it before cleaning up real sessions
+    # a test may have faked terminal._run or pointed the socket elsewhere: restore both
+    # before cleaning up real sessions (monkeypatch itself is only undone after this teardown)
+    terminal._run = real_run
+    terminal.TMUX_SOCKET_NAME = real_socket
     rs.cleanup_sessions()
     for name in terminal._list_sessions("keepalive-"):
         terminal._run(["kill-session", "-t", name], check=False)

@@ -399,7 +399,11 @@ def _snapshot_session(device: str) -> dict:
         log_path = terminal._pane_option(session_name, _OPT_LOG_PATH)
         dev, ino = terminal._pane_option(session_name, _OPT_LOG_DEV), terminal._pane_option(session_name, _OPT_LOG_INO)
         if not (log_path and dev.isdigit() and ino.isdigit()) or not _valid_source_path(device, log_path):
-            raise RecordingError("SESSION_IDENTITY_MISMATCH", "session log mapping is missing or invalid")
+            missing = [
+                name for name, value in (("log_path", log_path), ("log_dev", dev), ("log_ino", ino)) if not value
+            ]
+            detail = f"missing {', '.join(missing)}" if missing else "log path or numbers are not valid"
+            raise RecordingError("SESSION_IDENTITY_MISMATCH", f"session log mapping is missing or invalid ({detail})")
         kind, rows = _server_rows()
         if kind != "ok" or not rows:
             raise RecordingError("BOUNDARY_UNVERIFIED", "tmux server identity could not be determined")
