@@ -234,6 +234,21 @@ of that session.
   cleanup).
 - `logs/` is ignored by Git. Never commit real lab logs.
 
+### Terminal Recording
+
+`terminal_read(recording=...)` copies a byte span of these raw logs into a file **you allow** through
+`NETWORK_LAB_RECORDING_ROOTS` (see [terminal_recording_design.md](docs/terminal_recording_design.md)). The copy has the
+log's sensitivity and is not masked or sanitized in either `raw` or `text` format (text only strips control sequences);
+anything echoed after login, including a typed secret, can be in it. Defenses: the allow-list (roots may not contain or
+lie inside this checkout, `lab/` or `logs/`), absolute paths with an existing parent and no symlink component, no
+overwriting, `0600` files, creation through directory file descriptors with `O_EXCL`/`O_NOFOLLOW` and a no-replace
+hard-link publish, a 256 MiB limit, authentication confirmed by the managed `terminal_open` flow, and responses that
+never contain recorded content. State and lock files live in `logs/recording/` (`0700`/`0600`, git-ignored). A hostile
+process running as the same OS user, power loss and non-local/sync filesystems are outside what this guarantees. Log
+deletion is refused for logs an unfinished recording needs, while a recording lock is busy and when the recording
+state is unreadable. A leftover `.network-lab-recording-<id>-<attempt>.tmp` file after a crash is cleaned up by the
+recovery of that recording; unowned ones are only reported, never deleted automatically.
+
 ## 9. SSH
 
 Managed sessions run the system OpenSSH client. Password and key/agent

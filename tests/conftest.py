@@ -160,6 +160,14 @@ def _isolated_tmux_socket():
 
 
 @pytest.fixture(autouse=True)
+def _isolated_recording_state_root(monkeypatch, tmp_path_factory):
+    """Terminal Recording state/locks never touch the repository's logs/."""
+    from network_lab_mcp import recording
+
+    monkeypatch.setattr(recording, "STATE_ROOT", tmp_path_factory.mktemp("recording-state") / "recording")
+
+
+@pytest.fixture(autouse=True)
 def _isolated_terminal_logs_root(monkeypatch, tmp_path_factory):
     """Point `terminal.LOGS_ROOT` at a per-test temporary directory so no
     test can write session logs into the repository's own `logs/`. Tests

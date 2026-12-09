@@ -315,6 +315,9 @@ unexpected errors.
 - `device` (string, required)
 - `lines` (integer, optional, default `100`): how many recent lines of
   content to return.
+- `recording` (object, optional): Terminal Recording control; see
+  [terminal_read(): Terminal Recording](#terminal_read-terminal-recording-recording-argument). Without it this is the
+  plain read.
 
 **Return value**:
 
@@ -337,6 +340,84 @@ topology, reloaded from disk on every call.
 
 **Error behavior**: raises a tool error when the device is not present in
 the active topology, or the device's session does not exist.
+
+### terminal_read(): Terminal Recording (`recording` argument)
+
+`recording` is an optional object. **Without it `terminal_read` is the plain read described above, unchanged.** With
+it the call is a *Recording control operation*: it may change recording state or save a file, returns no terminal
+content, and ignores `lines`. Recording saves the byte span of the device's existing terminal log (the one
+`pipe-pane` log, see `SECURITY.md` section 8) between `start` and `stop` directly into a file, so the AI never
+re-types large output. The full normative design is [terminal_recording_design.md](terminal_recording_design.md).
+
+```
+terminal_read(device="R1", recording={"action": "start", "path": "/work/evidence/R1.txt", "format": "text"})
+terminal_send(device="R1", text="show running-config", enter=True)      # the AI decides when it is complete
+terminal_read(device="R1", recording={"action": "stop"})
+terminal_read(device="R1", recording={"action": "status"})              # read-only, works after terminal_close
+```
+
+| action | allowed fields | meaning |
+|---|---|---|
+| `start` | `path` (required), `format` (`text` default / `raw`), `acknowledge_failed` | begin; needs a managed session opened by `terminal_open` with confirmed login (never created automatically) |
+| `stop` | `path` (only to retry a failed save at another path) | fix the end of the span and save it; repeating `stop` on a finished recording returns the same result |
+| `status` | none | last persisted state or result; takes no lock and changes nothing |
+
+Unknown actions/formats/fields and wrong types are tool errors; state-dependent refusals are structured results.
+`/work/evidence` above is only an example: saving is allowed only below a root listed in the environment variable
+`NETWORK_LAB_RECORDING_ROOTS` (`os.pathsep`-separated absolute directories, for example
+`claude mcp add --scope user -e NETWORK_LAB_RECORDING_ROOTS=/Users/me/work network-lab -- <path>/network-lab-mcp`).
+Unset, empty or invalid (relative, missing, or overlapping the Network Lab MCP checkout, `lab/`, `logs/`) disables
+recording only; terminal tools keep working. The variable is read per operation; a changed value normally needs a new
+MCP process. `path` must be absolute, its parent must exist (never created), no component may be a symlink and an
+existing path is never overwritten. Files are created `0600`. Raw and text can contain secrets and are **not masked**.
+The server writes on its own filesystem, which the AI client may or may not share. Prefer a local directory outside
+iCloud/Dropbox/OneDrive/SMB/exFAT sync folders.
+
+**Result** (always the same keys): `device, session_name, recording_id, state, path, format, started_at,
+stop_requested_at, ended_at, start_offset, stop_requested_offset, end_offset, source_bytes, saved_bytes, sha256,
+synchronization_status {start, stop}, retryable, warnings, error_code, error_reason, finalization_reason,
+session_termination`. Unknown values are `null` (distinct from 0). `state` is `IDLE`, `RECORDING`, `FINALIZING`,
+`COMPLETED`, `PARTIAL` or `FAILED` (`retryable` set only for FAILED). `COMPLETED` means the span was saved; it says
+nothing about whether device commands succeeded or output is complete. `PARTIAL` means the session ended
+(disconnect, `exit`, close, re-creation, tmux loss) or stop was interrupted before the end was fixed; the safe span
+was saved. Offsets are bytes of the log: `[start_offset, end_offset)`; `stop_requested_offset` is the log size when
+stop was accepted (persisted before any waiting) and bounds recovery.
+
+```json
+{"device": "R1", "state": "COMPLETED", "path": "/work/evidence/R1.txt", "format": "text",
+ "start_offset": 224, "stop_requested_offset": 266, "end_offset": 266, "source_bytes": 42, "saved_bytes": 38,
+ "sha256": "…", "synchronization_status": {"start": "stable", "stop": "stable"}, "retryable": null,
+ "warnings": [{"code": "TEXT_NEWLINE_NORMALIZED", "count": 1}], "error_code": null, "finalization_reason": "explicit_stop"}
+```
+
+**Synchronization.** The log is written asynchronously, so start/stop wait until the log size is unchanged for 300 ms
+(poll 50 ms, at most 3 s). `stable`, `timeout` (output kept arriving: recording still works, warning
+`LOG_BOUNDARY_NOT_STABLE`) or `unverified`. This reduces but cannot exclude late output crossing a boundary, and no
+command or sentinel is ever sent to the device. State and synchronization are independent.
+
+**Errors** (`error_code`; refusals never alter an existing recording): `RECORDING_NOT_STARTED`,
+`RECORDING_ALREADY_ACTIVE` (run `stop` first, also after the session vanished), `RECORDING_BUSY` (another operation holds
+the per-device lock: check `status`, retry), `FINALIZATION_PENDING` (an interrupted stop: run `stop`, nothing else
+needed), `UNRESOLVED_RECORDING` (a failed save can be retried with `stop`), `ACKNOWLEDGEMENT_REQUIRED` /
+`ACKNOWLEDGEMENT_NOT_APPLICABLE` (`acknowledge_failed=true` only discards an unrecoverable FAILED recording),
+`PATH_CHANGE_NOT_ALLOWED`, `DEVICE_NOT_FOUND`, `RECORDING_ROOTS_NOT_CONFIGURED`, `DESTINATION_EXISTS`,
+`DESTINATION_PARENT_MISSING`, `DESTINATION_NOT_ALLOWED`, `DESTINATION_UNSAFE`, `WRITE_FAILED`, `SOURCE_READ_FAILED`
+(retryable with `stop`; only the destination errors and `WRITE_FAILED` allow a new `path`), `SOURCE_LOG_MISSING` /
+`SOURCE_LOG_REPLACED` / `SOURCE_LOG_TRUNCATED`, `SIZE_LIMIT_EXCEEDED` (256 MiB; not retryable), `SESSION_NOT_AVAILABLE`,
+`SESSION_IDENTITY_MISMATCH`, `AUTHENTICATION_NOT_CONFIRMED`, `LEGACY_SESSION_UNSUPPORTED`, `BOUNDARY_UNVERIFIED` (the
+tmux server/session/log could not be shown to be gone or alive: check them, then `stop` again; nothing changed),
+`STATE_WRITE_FAILED`, and `STATE_CORRUPTED` / `RECOVERY_REQUIRED` (administrator action; do not overwrite or clear
+anything, report to the user: see the design document). `retryable=true` means the same fixed span can be saved again.
+
+**Interaction with the terminal.** `terminal_send`, plain `terminal_read`, `terminal_list`, `monitor`, `terminal_close`
+and session re-creation are never refused or meaningfully delayed by Recording. `terminal_close`/re-creation wait at
+most 500 ms for the Recording lock and then proceed anyway; they never save anything. Close or re-creation of a recorded
+session is noted, so `status` still works afterwards and `stop` finishes it as `PARTIAL`. Deleting a log
+(`delete logging`) that an unfinished recording needs is refused, as is deletion while the lock is busy or the state
+unreadable. Text output removes ANSI/OSC sequences and control characters, normalizes CR/LF, replaces invalid UTF-8
+(each reported in `warnings`) and is **not** equivalent to the raw log; use `format="raw"` for exact bytes.
+Sessions created by an older version cannot be recorded until closed and opened again; manually logged-in sessions
+that `terminal_open` did not confirm are refused.
 
 ## terminal_list()
 

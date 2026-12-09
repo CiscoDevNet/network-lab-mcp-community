@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Added
+- **Terminal Recording.** `terminal_read` gains an optional `recording` argument (`start` / `status` / `stop`, no new
+  tool) that saves a byte span of the existing terminal log to a file below `NETWORK_LAB_RECORDING_ROOTS` as analysis
+  text or raw bytes, with SHA-256, bounded log-size synchronization, persisted per-device state with cross-process
+  locks, crash recovery, retry/`acknowledge_failed` handling, and safe no-overwrite publishing. Recording problems never
+  refuse `terminal_open/send/read/list/close` or session re-creation; log deletion is blocked for logs an unfinished
+  recording needs. New sessions record their log mapping and authentication marker (older sessions cannot be recorded).
+  Design: `docs/terminal_recording_design.md`.
 - **Enable password (privileged EXEC) for Cisco IOS / IOS XE.** New access-info device command `enable-password
   <password>` / `no enable-password` (YAML `enable_password`, optional, stored for any device type, private like
   `password`). For a new managed terminal session (SSH or Telnet) or Discovery session of an `ios`/`iosxe` device that

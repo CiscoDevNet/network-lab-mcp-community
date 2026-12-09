@@ -26,6 +26,7 @@ name and the launched command differ.
 
 from __future__ import annotations
 
+import contextlib
 import enum
 import logging
 import os
@@ -361,6 +362,45 @@ def _release_launch_gate(pane_id: str) -> None:
     _run(["send-keys", "-t", pane_id, "--", "Enter"])
 
 
+# Terminal Recording support (docs/terminal_recording_design.md): the pane
+# records which creation unit it is, which log file it pipes to, and (later)
+# that authentication succeeded. No secrets are stored in these options.
+_OPT_SESSION_ID = "@nlm_session_id"
+_OPT_LOG_PATH = "@nlm_log_path"
+_OPT_LOG_DEV = "@nlm_log_dev"
+_OPT_LOG_INO = "@nlm_log_ino"
+_OPT_AUTH = "@nlm_auth"
+
+_AUTH_PROMPT_RE = re.compile(
+    r"(?i)(password[^\n]*:|username:|login:|passphrase[^\n]*:|verification code[^\n]*:|"
+    r"\(yes/no(/\[fingerprint\])?\)\?|--more--)\s*$"
+)
+
+
+def _record_session_log_mapping(pane_id: str, log_path: Path) -> None:
+    info = os.stat(log_path)
+    _run(["set-option", "-w", "-t", pane_id, _OPT_SESSION_ID, uuid.uuid4().hex])
+    _run(["set-option", "-w", "-t", pane_id, _OPT_LOG_PATH, str(log_path)])
+    _run(["set-option", "-w", "-t", pane_id, _OPT_LOG_DEV, str(info.st_dev)])
+    _run(["set-option", "-w", "-t", pane_id, _OPT_LOG_INO, str(info.st_ino)])
+
+
+def _mark_authenticated(session_name: str) -> None:
+    """Record, for this creation unit only, that the managed open flow
+    finished authentication without error and the pane is alive at a
+    non-authentication prompt. Best effort: never raises, never changes
+    what the open call returns."""
+    try:
+        session_id = _pane_option(session_name, _OPT_SESSION_ID)
+        if not session_id or _pane_state(session_name) != "running":
+            return
+        last = _last_nonblank_line(_capture_pane(session_name, 5))
+        if last and not _AUTH_PROMPT_RE.search(last):
+            _run(["set-option", "-w", "-t", session_name, _OPT_AUTH, session_id], check=False)
+    except Exception:  # noqa: BLE001
+        logging.getLogger("network_lab_mcp").info("authentication marker not recorded")
+
+
 def _create_logged_session(session_name: str, device_name: str, command: list[str]) -> None:
     """Create a managed session whose pane runs the transport directly.
 
@@ -394,7 +434,11 @@ def _create_logged_session(session_name: str, device_name: str, command: list[st
         _run(["set-option", "-w", "-t", pane_id, _OPT_PANE_ID, pane_id])
         _run(["set-option", "-w", "-t", pane_id, _OPT_PANE_PID, pane_pid])
         _run(["set-option", "-w", "-t", pane_id, _OPT_GATE, _GATE_PENDING])
-        _start_session_logging(session_name, device_name)
+        log_path = _start_session_logging(session_name, device_name)
+        try:
+            _record_session_log_mapping(pane_id, log_path)
+        except Exception:  # noqa: BLE001 - Recording support must never prevent a session from opening
+            logging.getLogger("network_lab_mcp").warning("terminal recording log mapping could not be recorded")
         if _run(["display-message", "-p", "-t", pane_id, "#{pane_pipe}"]).stdout.strip() != "1":
             raise TerminalError("Terminal logging could not be enabled for the new session.")
         _release_launch_gate(pane_id)
@@ -823,9 +867,11 @@ def _start_session_logging(session_name: str, device_name: str) -> Path:
             continue  # another session of this device took the name first: pick the next suffix
         os.close(fd)
         break
-    # -o: only start piping if this pane isn't already being piped (a no-op
-    # on an already-logging pane, so this is safe to call unconditionally
-    # right after session creation).
+    # -o: only start piping if this pane isn't already being piped. NOTE:
+    # on a pane that already has a pipe, `pipe-pane -o` TOGGLES it off
+    # (verified on tmux 3.8), and `pipe-pane` without -o replaces the pipe.
+    # This is therefore only safe right after session creation, when no
+    # pipe exists; it must never be re-run on a live session.
     _run(["pipe-pane", "-o", "-t", session_name, f"cat >> {shlex.quote(str(log_path))}"])
     return log_path
 
@@ -976,6 +1022,27 @@ def _unlink_eligible_log(path: Path) -> None:
     path.unlink()
 
 
+def _plan_devices(plan: "DeletionPlan") -> dict[str, set[str]]:
+    by_device: dict[str, set[str]] = {}
+    for path in plan.files:
+        by_device.setdefault(path.parent.name, set()).add(path.name)
+    for device_name in plan.directories:
+        by_device.setdefault(device_name, set())
+    return by_device
+
+
+def _guard_plan(plan: "DeletionPlan") -> "DeletionPlan":
+    """Terminal Recording protection: refuse (fail closed) when a recording
+    still needs one of the logs, its state is unreadable, or its lock cannot
+    be taken within the bounded wait."""
+    recording = _recording()
+    by_device = _plan_devices(plan)
+    with recording.hold_for_deletion(by_device):
+        for device_name, names in by_device.items():
+            recording.check_log_deletable(device_name, names)
+    return plan
+
+
 @dataclass(frozen=True)
 class DeletionPlan:
     """An immutable, comparable snapshot of exactly what one `delete
@@ -1008,7 +1075,7 @@ def build_file_deletion_plan(device_name: str, filename: str) -> DeletionPlan:
         raise TerminalError(f"No log file '{filename}' for device '{device_name}'.")
     if _device_has_active_session(device_name):
         raise TerminalError(f"Cannot delete an active terminal log for device '{device_name}'.")
-    return DeletionPlan(device_name, (eligible[filename],), ())
+    return _guard_plan(DeletionPlan(device_name, (eligible[filename],), ()))
 
 
 def build_device_all_deletion_plan(device_name: str) -> DeletionPlan:
@@ -1025,7 +1092,7 @@ def build_device_all_deletion_plan(device_name: str) -> DeletionPlan:
         raise TerminalError(f"No terminal logs found for device '{device_name}'.")
     if _device_has_active_session(device_name):
         raise TerminalError(f"Cannot delete all logs for '{device_name}' while a terminal log is active.")
-    return DeletionPlan(device_name, tuple(sorted(targets, key=str)), ())
+    return _guard_plan(DeletionPlan(device_name, tuple(sorted(targets, key=str)), ()))
 
 
 def build_device_directory_deletion_plan(device_name: str) -> DeletionPlan:
@@ -1052,7 +1119,7 @@ def build_device_directory_deletion_plan(device_name: str) -> DeletionPlan:
             f"Cannot delete logging directory for '{device_name}' while a managed terminal session is still open."
         )
     files = tuple(sorted((device_dir / name for name in eligible_names), key=str))
-    return DeletionPlan(device_name, files, (device_name,))
+    return _guard_plan(DeletionPlan(device_name, files, (device_name,)))
 
 
 def build_global_all_deletion_plan() -> DeletionPlan:
@@ -1080,7 +1147,7 @@ def build_global_all_deletion_plan() -> DeletionPlan:
         )
     if not all_targets:
         raise TerminalError("No terminal logs found.")
-    return DeletionPlan(None, tuple(sorted(all_targets, key=str)), ())
+    return _guard_plan(DeletionPlan(None, tuple(sorted(all_targets, key=str)), ()))
 
 
 def build_global_directory_deletion_plan() -> DeletionPlan:
@@ -1098,7 +1165,7 @@ def build_global_directory_deletion_plan() -> DeletionPlan:
     for device_name in device_names:
         plan = build_device_directory_deletion_plan(device_name)
         all_files.extend(plan.files)
-    return DeletionPlan(None, tuple(sorted(all_files, key=str)), tuple(sorted(device_names)))
+    return _guard_plan(DeletionPlan(None, tuple(sorted(all_files, key=str)), tuple(sorted(device_names))))
 
 
 def _rmdir_device_directory(device_name: str) -> None:
@@ -1128,10 +1195,15 @@ def apply_deletion_plan(plan: DeletionPlan) -> None:
     module docstring's re-preflight requirement; this function itself
     performs no confirmation and no additional safety checks beyond what
     _unlink_eligible_log()/_rmdir_device_directory() always enforce."""
-    for path in plan.files:
-        _unlink_eligible_log(path)
-    for device_name in plan.directories:
-        _rmdir_device_directory(device_name)
+    recording = _recording()
+    by_device = _plan_devices(plan)
+    with recording.hold_for_deletion(by_device):
+        for device_name, names in by_device.items():
+            recording.check_log_deletable(device_name, names)
+        for path in plan.files:
+            _unlink_eligible_log(path)
+        for device_name in plan.directories:
+            _rmdir_device_directory(device_name)
 
 
 # --------------------------------------------------------------------------
@@ -2218,7 +2290,7 @@ def _answer_tunnel_prompt(device_name: str, jump: dict, tunnel_session: str, pro
 
 
 def _open_telnet_via_jump(
-    device_name: str, device_config: dict, session_name: str, *, discovery: bool = False
+    device_name: str, device_config: dict, session_name: str, *, discovery: bool = False, rec=None
 ) -> dict:
     """Caller holds the device session lock. `discovery=True` uses the
     Discovery namespaces and never reuses an existing session."""
@@ -2243,7 +2315,7 @@ def _open_telnet_via_jump(
         if _logical_state(session_name) == "running" and _pane_option(session_name, _OPT_TUNNEL_SESSION) == tunnel_session:
             return _reuse_telnet_via_jump(device_name, auth_config, session_name, tunnel_session)
         # Ended (or tunnel-less) logical session: reconnect from scratch.
-        _close_session(session_name)
+        _close_for_recreation(device_name, session_name, rec)
         _close_tunnel_session(tunnel_session)
     elif _session_exists(tunnel_session):
         raise TerminalError(
@@ -2285,6 +2357,7 @@ def _open_telnet_via_jump(
         _close_session(session_name)
         _close_tunnel_session(tunnel_session)
         raise
+    _mark_authenticated(session_name)
     return {"device": device_name, "session_name": session_name, "reused": False, "transport": "telnet"}
 
 
@@ -2344,7 +2417,47 @@ def _reuse_telnet_via_jump(device_name: str, auth_config: dict, session_name: st
 # --------------------------------------------------------------------------
 
 
+def _recording():
+    from network_lab_mcp import recording  # lazy: recording imports this module
+
+    return recording
+
+
+@contextlib.contextmanager
+def _recording_lifecycle(device_name: str, session_name: str, *, only_if_dead: bool):
+    """Best-effort Recording lock for close/re-creation, taken BEFORE the
+    session lock (lock order). Yields the held lock or None; Recording
+    problems never refuse or delay the lifecycle operation beyond the bounded
+    wait. See docs/terminal_recording_design.md section 5."""
+    try:
+        rec = _recording()
+        needed = rec.peek_recording_active(device_name)
+        if needed and only_if_dead:
+            needed = _session_exists(session_name) and _pane_state(session_name) == "exited"
+    except Exception:  # noqa: BLE001
+        needed = False
+    if not needed:
+        yield None
+        return
+    with rec.lifecycle_lock(device_name) as held:
+        yield held
+
+
+def _close_for_recreation(device_name: str, session_name: str, rec) -> None:
+    if rec is not None:
+        _recording().note_termination_intent(device_name, session_name, "session_recreated")
+    _close_session(session_name)
+    if rec is not None:
+        _recording().confirm_termination(device_name, session_name)
+
+
 def open_device_terminal(device_name: str, device_config: dict) -> dict:
+    session_name = derive_production_session_name(device_name)
+    with _recording_lifecycle(device_name, session_name, only_if_dead=True) as rec:
+        return _open_device_terminal(device_name, device_config, session_name, rec)
+
+
+def _open_device_terminal(device_name: str, device_config: dict, session_name: str, rec) -> dict:
     """Open (or reuse) the production terminal session for an active-topology device.
 
     Serialized per-device: a concurrent open/send/read/close for
@@ -2365,11 +2478,10 @@ def open_device_terminal(device_name: str, device_config: dict) -> dict:
     new session and authentication definitively fails, that now-unusable
     session is closed (never a pre-existing session this call merely
     reused)."""
-    session_name = derive_production_session_name(device_name)
     with _session_lock(session_name):
         _ensure_host_keys(device_name, device_config)
         if device_config.get("transport") == "telnet" and device_config.get("jump_host_config") is not None:
-            return _open_telnet_via_jump(device_name, device_config, session_name)
+            return _open_telnet_via_jump(device_name, device_config, session_name, rec=rec)
         transport, command = _build_transport_command(device_config)
         if _session_exists(session_name):
             state = _pane_state(session_name)
@@ -2377,7 +2489,7 @@ def open_device_terminal(device_name: str, device_config: dict) -> dict:
                 # The connection already ended: never hand a dead pane back
                 # as a reusable session. Its transcript is already persisted
                 # by the session's own pipe-pane log; remove it and reconnect.
-                _close_session(session_name)
+                _close_for_recreation(device_name, session_name, rec)
             elif state == "running" and not _run(
                 ["show-options", "-w", "-v", "-q", "-t", session_name, _OPT_PANE_ID], check=False
             ).stdout.strip():
@@ -2404,6 +2516,8 @@ def open_device_terminal(device_name: str, device_config: dict) -> dict:
                 f"({_pane_exit_description(session_name)}). Use terminal_read() for the final output, "
                 "then terminal_open() to retry."
             )
+        if not reused:
+            _mark_authenticated(session_name)
         return {
             "device": device_name,
             "session_name": session_name,
@@ -2462,10 +2576,15 @@ def close_device_terminal(device_name: str) -> dict:
     """Close a device's production session. Never touches the validation
     namespace. Serialized per-device: see open_device_terminal()."""
     session_name = derive_production_session_name(device_name)
-    with _session_lock(session_name):
-        closed = _close_session(session_name)
-        _close_tunnel_session(derive_tunnel_session_name(device_name))
-        return {"device": device_name, "session_name": session_name, "closed": closed}
+    with _recording_lifecycle(device_name, session_name, only_if_dead=False) as rec:
+        with _session_lock(session_name):
+            if rec is not None:
+                _recording().note_termination_intent(device_name, session_name, "terminal_close")
+            closed = _close_session(session_name)
+            _close_tunnel_session(derive_tunnel_session_name(device_name))
+            if rec is not None and closed:
+                _recording().confirm_termination(device_name, session_name)
+            return {"device": device_name, "session_name": session_name, "closed": closed}
 
 
 # --------------------------------------------------------------------------

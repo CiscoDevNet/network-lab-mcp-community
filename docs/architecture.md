@@ -687,6 +687,17 @@ historical record at `logs/terminal/<device-id>/<session-start>.log`
 [cli_reference.md](cli_reference.md#show-logging)) is the only reader of
 these files.
 
+### Terminal Recording
+
+Terminal Recording ([terminal_recording_design.md](terminal_recording_design.md)) reuses the persistent log above as its
+only data source: it never attaches another `pipe-pane` (a second one would replace the logging pipe, and `pipe-pane -o`
+on a piped pane toggles it off). At session creation `_create_logged_session()` records the creation unit
+(`@nlm_session_id`), log path and identity on the pane; `terminal_open` records `@nlm_auth` once the managed login flow
+has finished. `recording.py` keeps per-device state in `logs/recording/`, uses its own in-process lock plus `flock`
+(order: Recording lock, then at most briefly the Terminal I/O lock), and hooks `terminal_close`, dead-pane
+re-creation and the log-deletion plans with a bounded best-effort wait so that Recording never blocks the terminal
+lifecycle. `recording_text.py` is the streaming raw-to-text converter.
+
 ### Terminal log deletion
 
 `delete logging all` / `delete logging <device-id> all` / `delete

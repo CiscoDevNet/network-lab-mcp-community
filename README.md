@@ -70,7 +70,7 @@ Network Lab MCP exposes exactly **seven MCP tools**:
 | `get_execution_instructions` | Read selected task guidance and engineering context |
 | `terminal_open` | Open a managed terminal by logical device ID |
 | `terminal_send` | Send text to a managed device terminal |
-| `terminal_read` | Read its output |
+| `terminal_read` | Read its output, or (with the optional `recording` argument) save a span of terminal output to a file |
 | `terminal_list` | Inspect managed terminal sessions |
 | `terminal_close` | Close a managed terminal session |
 
@@ -665,6 +665,25 @@ terminal_read(...)
 ...
 ```
 
+## Terminal Recording
+
+Instead of re-typing a long `show running-config` into a file, the AI can mark a span and let Network Lab MCP save it:
+`terminal_read(device, recording={"action": "start", "path": "/work/R1.txt"})`, run commands, then
+`recording={"action": "stop"}` (`status` any time). The span is cut from the existing terminal log (no second
+`pipe-pane`), saved as analysis text or exact raw bytes with a SHA-256, and survives disconnects, `terminal_close`,
+MCP restarts and tmux loss (finishing as `PARTIAL`). It is not a new tool, never decides when a command is "done", and
+a Recording problem never blocks normal terminal use. Saving needs an explicit allow-list:
+
+```bash
+claude mcp add --scope user -e NETWORK_LAB_RECORDING_ROOTS=/Users/me/work network-lab -- "$(pwd)/.venv/bin/network-lab-mcp"
+```
+
+(`NETWORK_LAB_RECORDING_ROOTS` takes `:`-separated absolute directories outside this checkout; without it Recording is
+refused and everything else works. Do not change an existing registration without checking it first.) Files are `0600`,
+never overwrite existing files and are **not** masked: they can contain secrets. Details, limits (output
+synchronization is bounded-wait, not a completeness guarantee) and recovery: [MCP tool contract](docs/mcp_tools.md) and
+[Terminal Recording design](docs/terminal_recording_design.md).
+
 ## Observable terminals
 
 Engineers can observe the same managed terminal activity used by the AI, read-only, from the human CLI:
@@ -772,6 +791,7 @@ Avoid `--showlocals` when tests could access real credentials.
 - [Architecture and configuration model](docs/architecture.md)
 - [Connection architecture: OpenSSH, tmux, and Telnet](docs/connection_architecture.md)
 - [MCP tool contract](docs/mcp_tools.md)
+- [Terminal Recording design](docs/terminal_recording_design.md)
 - [Human CLI reference](docs/cli_reference.md)
 - [Scenario and Reference format](docs/scenario_format.md)
 - [Security policy](SECURITY.md)

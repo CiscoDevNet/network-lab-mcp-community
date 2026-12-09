@@ -13,6 +13,9 @@ Exposes exactly seven tools to Claude Code:
     terminal_list()
     terminal_close()
 
+`terminal_read` also carries the optional Terminal Recording control
+(`recording=`); it adds no eighth tool. See docs/terminal_recording_design.md.
+
 This process communicates over stdio, and stdout is reserved for MCP protocol
 traffic. Diagnostic logging goes to stderr only; nothing is ever printed to
 stdout.
@@ -22,11 +25,13 @@ from __future__ import annotations
 
 import logging
 import sys
+from typing import Any
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from network_lab_mcp import __version__, lab, terminal
+from network_lab_mcp import recording as recording_mod
 
 logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(levelname)s network-lab-mcp: %(message)s")
 logger = logging.getLogger("network_lab_mcp")
@@ -122,16 +127,61 @@ def terminal_send(
 
 
 @mcp.tool()
-def terminal_read(device: str, lines: int = terminal.DEFAULT_READ_LINES) -> dict:
-    """Capture recent terminal output for a device, so the caller can inspect
-    the current prompt, command output, a password/interactive prompt, paging
-    state, or unexpected errors. `lines` limits how much recent scrollback is
-    returned (default 100); the underlying tmux session retains a much larger
-    history buffer. The device must still be present in the active topology,
-    reloaded from disk on every call -- an already-open session does not
-    stay readable if the active topology changes to no longer include this
-    device."""
+def terminal_read(
+    device: str,
+    lines: int = terminal.DEFAULT_READ_LINES,
+    recording: dict[str, Any] | None = None,
+) -> dict:
+    """Without `recording`, this is the ordinary read: capture recent terminal
+    output for a device so the caller can inspect the current prompt, command
+    output, a password/interactive prompt, paging state, or unexpected
+    errors. `lines` limits how much recent scrollback is returned (default
+    100); the underlying tmux session retains a much larger history buffer.
+    The device must still be present in the active topology, reloaded from
+    disk on every call.
+
+    With `recording`, this is a Terminal Recording control operation (it may
+    change recording state and save a file) and no terminal content is
+    returned; `lines` is ignored. Recording saves the byte span of the
+    existing terminal log between start and stop directly to a file on the
+    MCP server's filesystem, so output never has to be re-typed:
+      recording={"action":"start","path":"/abs/file.txt","format":"text"|"raw"}
+      recording={"action":"status"}           (read-only; also after close)
+      recording={"action":"stop"}             (optionally {"path": ...} only to
+                                               retry a failed save elsewhere)
+    `path` must be absolute, below a root listed in NETWORK_LAB_RECORDING_ROOTS,
+    with an existing parent; existing files are never overwritten. Start
+    needs a managed session opened by terminal_open with confirmed login.
+    Meanwhile terminal_send/terminal_read keep working normally, and saving
+    does not depend on how often or with what `lines` you read. The result
+    reports state (RECORDING, FINALIZING, COMPLETED, PARTIAL, FAILED),
+    offsets, byte counts, sha256, synchronization status, warnings and an
+    error_code. Recording state and synchronization status are independent;
+    COMPLETED means the byte span was saved, not that device commands
+    succeeded or that output is complete. If an earlier recording is still
+    RECORDING (even after the session vanished) run stop before start.
+    RECORDING_BUSY: check status and retry. FINALIZATION_PENDING: run stop to
+    recover. BOUNDARY_UNVERIFIED: check the tmux server, session and log, then
+    retry stop. RECOVERY_REQUIRED or STATE_CORRUPTED: do not overwrite or clear
+    anything; report to the user. A recording problem never means the terminal
+    itself is unusable. Details: docs/terminal_recording_design.md."""
     try:
+        if recording is not None:
+            try:
+                recording_mod.validate_args(recording)
+            except ValueError as exc:
+                raise ToolError(str(exc)) from exc
+            in_topology = True
+            try:
+                lab.verify_device_in_active_topology(device)
+            except lab.LabConfigError as exc:
+                if recording["action"] == "start":
+                    raise ToolError(str(exc)) from exc
+                in_topology = False
+            try:
+                return recording_mod.handle(device, recording, in_topology=in_topology)
+            except ValueError as exc:
+                raise ToolError(str(exc)) from exc
         lab.verify_device_in_active_topology(device)
         return terminal.read_device(device, lines)
     except (lab.LabConfigError, terminal.TerminalError) as exc:
