@@ -28,11 +28,11 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from network_lab_mcp import recording_text, terminal
+from network_lab_mcp import recording_roots, recording_text, terminal
 
 SCHEMA_VERSION = 1
 STATE_ROOT = terminal._REPO_ROOT / "logs" / "recording"
-ROOTS_ENV = "NETWORK_LAB_RECORDING_ROOTS"
+ROOTS_ENV = recording_roots.ROOTS_ENV
 
 POLL_INTERVAL = 0.05
 STABLE_WINDOW = 0.3
@@ -66,7 +66,7 @@ _RESULT_KEYS = (
     "device", "session_name", "recording_id", "state", "path", "format", "started_at", "stop_requested_at",
     "ended_at", "start_offset", "stop_requested_offset", "end_offset", "source_bytes", "saved_bytes", "sha256",
     "synchronization_status", "retryable", "warnings", "error_code", "error_reason", "finalization_reason",
-    "session_termination",
+    "session_termination", "allowed_roots", "root_source", "root_status", "root_reason",
 )
 
 _AUTH_BLOCK_RE = re.compile(
@@ -518,28 +518,89 @@ def _within(child: str, ancestor: str) -> bool:
         cur = parent
 
 
+def root_info() -> dict:
+    """The recording roots in force for this process (read-only)."""
+    return recording_roots.resolve(_protected_dirs(), _within)
+
+
+_ROOT_PROBLEM_TEXT = {
+    "empty_explicit_setting": f"{ROOTS_ENV} is set but empty; unset it to use the startup working directory",
+    "invalid_explicit_setting": f"{ROOTS_ENV} contains an invalid entry",
+    "protected_path": "the recording root is, or is inside, a protected Network Lab MCP area",
+    "protected_ancestor": f"{ROOTS_ENV} contains a directory that holds a protected Network Lab MCP area",
+    "filesystem_root": "the startup working directory is the filesystem root",
+    "home_directory": "the startup working directory is a home directory itself; start the client in a project directory",
+    "home_directory_unavailable": "the operating system home directory could not be determined",
+    "shared_temp": "the startup working directory is a shared temporary directory itself",
+    "shared_area": "the startup working directory is a broad shared area itself",
+    "system_area": "the startup working directory is inside a system area",
+    "cwd_unavailable": "the startup working directory could not be determined",
+    "directory_missing": "the startup working directory no longer exists; restart the MCP server from a safe directory",
+    "directory_replaced": "the startup working directory was replaced; restart the MCP server from a safe directory",
+    "directory_identity_unverified": "the startup working directory could not be verified",
+}
+
+
 def load_roots() -> list[str]:
-    raw = os.environ.get(ROOTS_ENV, "")
-    if not raw.strip():
-        raise RecordingError("RECORDING_ROOTS_NOT_CONFIGURED", f"{ROOTS_ENV} is not set", True)
-    roots = []
-    protected = _protected_dirs()
-    for entry in raw.split(os.pathsep):
-        if (
-            not entry
-            or not os.path.isabs(entry)
-            or os.path.normpath(entry) not in (entry, entry.rstrip("/"))
-            or not os.path.isdir(entry)
-        ):
-            raise RecordingError("RECORDING_ROOTS_NOT_CONFIGURED", f"{ROOTS_ENV} contains an invalid entry", True)
-        entry = os.path.normpath(entry)
-        for prot in protected:
-            if _within(entry, prot) or _within(prot, entry):
-                raise RecordingError(
-                    "RECORDING_ROOTS_NOT_CONFIGURED", f"{ROOTS_ENV} overlaps the protected Network Lab MCP area", True
-                )
-        roots.append(entry)
-    return roots
+    info = root_info()
+    if info["status"] != "valid":
+        reason = info["reason"] or "directory_identity_unverified"
+        raise RecordingError(
+            "RECORDING_ROOTS_NOT_CONFIGURED", _ROOT_PROBLEM_TEXT.get(reason, "no usable recording root"), True
+        )
+    return info["roots"]
+
+
+def _destination_conflicts_with_protected(pfd: int, parent: str, name: str) -> bool:
+    """Protected areas, existing or not yet created, may not be written to,
+    occupied, or blocked. `pfd` is the already-opened parent (identity is
+    read from the descriptor, never from the path); `parent` is its path
+    below a root whose components were opened without following symlinks."""
+    ids = set()
+    fd = os.dup(pfd)
+    try:
+        for _ in range(4096):
+            info = os.fstat(fd)
+            ids.add((info.st_dev, info.st_ino))
+            up = os.open("..", os.O_RDONLY | getattr(os, "O_DIRECTORY", 0), dir_fd=fd)
+            up_info = os.fstat(up)
+            os.close(fd)
+            fd = up
+            if (up_info.st_dev, up_info.st_ino) in ids:
+                break
+    finally:
+        os.close(fd)
+    dest_cf = os.path.join(os.path.realpath(parent), name).casefold()
+    for prot in _protected_dirs():
+        prot_real = os.path.realpath(prot)
+        try:
+            pst = os.stat(prot_real)
+        except OSError:
+            pst = None
+        if pst is not None and (pst.st_dev, pst.st_ino) in ids:
+            return True  # the destination is the protected directory or below it
+        prot_cf = prot_real.casefold().rstrip("/")
+        if dest_cf == prot_cf or dest_cf.startswith(prot_cf + "/"):
+            return True
+        if prot_cf.startswith(dest_cf.rstrip("/") + "/"):
+            return True  # the file would occupy a protected path or one of its ancestors
+        # the parent may be an alias (by identity) of an ancestor of the protected path
+        cur = prot_real
+        while True:
+            up = os.path.dirname(cur)
+            if up == cur:
+                break
+            try:
+                ust = os.stat(up)
+            except OSError:
+                cur = up
+                continue
+            if (ust.st_dev, ust.st_ino) == (os.fstat(pfd).st_dev, os.fstat(pfd).st_ino):
+                if os.path.basename(cur).casefold() == name.casefold():
+                    return True
+                break
+            cur = up
+    return False
 
 
 def _open_parent(dest: str, *, allow_exists: bool = False) -> tuple[int, str, list[int]]:
@@ -576,6 +637,10 @@ def _open_parent(dest: str, *, allow_exists: bool = False) -> tuple[int, str, li
             os.close(cur)
             cur = nxt
         info = os.fstat(cur)
+        if _destination_conflicts_with_protected(cur, os.path.join(os.path.realpath(root), rel), name):
+            raise RecordingError(
+                "DESTINATION_NOT_ALLOWED", "path is inside, or would occupy, a protected Network Lab MCP area", True
+            )
         if not allow_exists:
             try:
                 os.stat(name, dir_fd=cur, follow_symlinks=False)
@@ -798,6 +863,10 @@ def _stream_save(device: str, st: dict, dest: str) -> None:
 def _view(device: str, st: dict | None, code: str | None = None, reason: str | None = None) -> dict:
     result = {key: None for key in _RESULT_KEYS}
     result["device"] = device
+    info = root_info()
+    result.update(
+        allowed_roots=info["roots"], root_source=info["source"], root_status=info["status"], root_reason=info["reason"]
+    )
     if st is None:
         result["state"] = "IDLE" if code is None or code in ("RECORDING_NOT_STARTED",) else None
         result["error_code"], result["error_reason"] = code, reason
@@ -986,6 +1055,22 @@ def _start(device: str, args: dict) -> dict:
         return _view(device, new)
 
 
+def _destination_policy_refusal(device: str, st: dict, dest) -> dict | None:
+    """Refuse, before anything is persisted, a stop whose destination this
+    process may not write (outside its roots, protected, or no usable root,
+    e.g. the recording was started from another workspace). Nothing about
+    the recording changes, so the right workspace can still stop it. Other
+    destination problems keep their existing handling."""
+    try:
+        pfd, _, _ = _open_parent(dest, allow_exists=True)
+    except RecordingError as exc:
+        if exc.code in ("DESTINATION_NOT_ALLOWED", "RECORDING_ROOTS_NOT_CONFIGURED"):
+            return _refuse(device, st, exc.code, exc.reason)
+        return None
+    os.close(pfd)
+    return None
+
+
 def _stop(device: str, args: dict) -> dict:
     new_path = args.get("path")
     lock, early = _lock_or_result(device)
@@ -1010,9 +1095,15 @@ def _stop(device: str, args: dict) -> dict:
                 return _view(device, st)
             if new_path is not None and st.get("error_code") not in _PATH_CHANGE_CODES:
                 return _refuse(device, st, "PATH_CHANGE_NOT_ALLOWED", "this failure does not allow a different path")
+            refused = _destination_policy_refusal(device, st, new_path or st["destination_path"])
+            if refused:
+                return refused
             return _finalize(device, st, fresh=False, new_path=new_path)
         if new_path is not None:
             return _refuse(device, st, "PATH_CHANGE_NOT_ALLOWED", "the path can only change when retrying a failed save")
+        refused = _destination_policy_refusal(device, st, st["destination_path"])
+        if refused:
+            return refused
         if s == "FINALIZING":
             return _finalize(device, st, fresh=False)
         return _accept_stop(device, st)

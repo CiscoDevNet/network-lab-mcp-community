@@ -35,13 +35,12 @@ def start_err(env, path, **kw):
     return rec("R1", action="start", path=str(path), **kw)["error_code"]
 
 
-def test_roots_not_configured_refuses_recording_but_not_terminal(env, monkeypatch):
+def test_empty_explicit_roots_refuse_recording_but_not_terminal(env, monkeypatch):
+    # Changed from the pre-zero-configuration test: an *unset* variable now selects the startup working
+    # directory (tests/test_recording_default_root.py); a set-but-empty one is still refused, with no fallback.
     s = rs.open_local_session("R1")
-    for value in (None, "", "   "):
-        if value is None:
-            monkeypatch.delenv(recording.ROOTS_ENV)
-        else:
-            monkeypatch.setenv(recording.ROOTS_ENV, value)
+    for value in ("", "   "):
+        monkeypatch.setenv(recording.ROOTS_ENV, value)
         assert start_err(env, env / "a.txt") == "RECORDING_ROOTS_NOT_CONFIGURED"
     assert rec("R1", action="status")["state"] == "IDLE"
     assert terminal.send_to_device("R1", "echo fine", None, True)["device"] == "R1"

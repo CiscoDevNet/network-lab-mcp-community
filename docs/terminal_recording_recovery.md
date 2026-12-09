@@ -236,13 +236,24 @@ Effects: `status` becomes `IDLE`, a new `start` is possible, **and the source lo
 
 ## 9. Allowed roots changed (`NETWORK_LAB_RECORDING_ROOTS`)
 
-1. **Meaning.** The variable is read from the MCP process's environment on each operation. Removing/invalidating it
-   makes start/save fail with `RECORDING_ROOTS_NOT_CONFIGURED` (retryable); it never writes outside the current roots
-   and never deletes already published files.
-2. **Check.** The MCP client registration's `env`; restart state of the MCP process.
+1. **Meaning.** Roots are the explicit variable if set, otherwise the MCP process's startup working directory (see the
+   design doc, 9a). A process whose roots do not contain the recording's destination (for example it was started in
+   another workspace, the original workspace is gone, or the variable became empty/invalid) refuses `stop` with
+   `DESTINATION_NOT_ALLOWED` / `RECORDING_ROOTS_NOT_CONFIGURED` **without changing the recording**: no stop request,
+   no boundary, state stays `RECORDING` (or its earlier state). It never writes outside its roots and never deletes
+   published files.
+2. **Check.** `terminal_read(recording={"action":"status"})`: `path` is the recording's destination; `allowed_roots`,
+   `root_source`, `root_status`, `root_reason` describe this process. Also the client registration's `env`.
 3. **AI auto-recovery.** Not by itself (the environment is fixed per process).
 4. **Stop again?** Yes, after the environment is right.
-5. **Admin needed?** Yes: set the variable in the client's MCP server entry and restart the MCP process.
+5. **Admin needed?** Yes, one of: (a) start the AI client again from the original workspace (`cd /path/to/original-workspace`
+   then start the client) and run `status` then `stop`; or (b) set `NETWORK_LAB_RECORDING_ROOTS=/path/to/original-workspace`
+   (a safe, existing directory that contains the original destination and does not overlap the checkout) in the client's
+   MCP server entry, restart, then `status` and `stop`. Neither works unconditionally: if the original directory was
+   deleted, a different directory now sits at the same path (the startup-directory root is `invalidated`), or the
+   destination is inside a protected area, the stop stays refused or fails with a retryable/unrecoverable state; then
+   follow sections 1-3 and 10-15 of this guide. Never delete the state or lock file to get around it, and never remove
+   log-deletion protection.
 6-7. **Source log / backup.** Protected / not needed.
 8. **Procedure.** Correct the entry (absolute, existing directories, not overlapping the checkout), restart the client,
    `stop` again.

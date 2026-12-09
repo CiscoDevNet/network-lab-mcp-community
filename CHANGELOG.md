@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+- **Terminal Recording works without configuration.** When `NETWORK_LAB_RECORDING_ROOTS` is unset, the working
+  directory the MCP server inherited at startup is the allowed save location, if it is safe (not a home directory,
+  filesystem root, shared temp or system area, or inside the checkout). A set variable still wins entirely, and an empty
+  or invalid one still disables Recording with no fallback. Protected Network Lab MCP areas stay unwritable, including
+  ones not created yet, even when the default root is one of their ancestors. A `stop` this process may not write is now
+  refused without changing the recording (it no longer becomes `FAILED`). Recording results gain `allowed_roots`,
+  `root_source`, `root_status` and `root_reason`. No new tool, option, daemon, or environment variable.
+
 ### Added
 - **Terminal Recording.** `terminal_read` gains an optional `recording` argument (`start` / `status` / `stop`, no new
   tool) that saves a byte span of the existing terminal log to a file below `NETWORK_LAB_RECORDING_ROOTS` as analysis

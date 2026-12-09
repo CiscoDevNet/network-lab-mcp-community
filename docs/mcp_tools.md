@@ -363,12 +363,29 @@ terminal_read(device="R1", recording={"action": "status"})              # read-o
 | `status` | none | last persisted state or result; takes no lock and changes nothing |
 
 Unknown actions/formats/fields and wrong types are tool errors; state-dependent refusals are structured results.
-`/work/evidence` above is only an example: saving is allowed only below a root listed in the environment variable
-`NETWORK_LAB_RECORDING_ROOTS` (`os.pathsep`-separated absolute directories, for example
-`claude mcp add --scope user -e NETWORK_LAB_RECORDING_ROOTS=/Users/me/work network-lab -- <path>/network-lab-mcp`).
-Unset, empty or invalid (relative, missing, or overlapping the Network Lab MCP checkout, `lab/`, `logs/`) disables
-recording only; terminal tools keep working. The variable is read per operation; a changed value normally needs a new
-MCP process. `path` must be absolute, its parent must exist (never created), no component may be a symlink and an
+`/work/evidence` above is only an example: saving is allowed only below an allowed root. **Unset
+`NETWORK_LAB_RECORDING_ROOTS` (the normal case): the working directory the MCP server inherited at startup**, if safe
+(not the filesystem root, a home directory itself -- by the OS account and `HOME` -- a shared temporary directory or other
+broad shared area itself, a system area, or the Network Lab MCP checkout/`lab/`/`logs/` or anything inside them). **Set:**
+only the listed roots (`os.pathsep`-separated absolute directories, for example
+`claude mcp add --scope user -e NETWORK_LAB_RECORDING_ROOTS=/Users/me/work network-lab -- <path>/network-lab-mcp`);
+set-but-empty (e.g. an unexpanded client variable) or invalid (relative, missing, or overlapping the checkout, `lab/`,
+`logs/`) disables recording with no fallback to the default. Terminal tools keep working in every case. The default root
+is fixed at server start (chdir, `PWD`, or a client-side directory change never move it); a deleted or replaced startup
+directory invalidates it and it is not re-enabled. Roots are re-checked per operation; a changed environment needs a
+new MCP process. A default root may be an ancestor of a protected area (for example the checkout's parent); writes
+inside, or occupying, a protected path -- existing or not yet created -- are still refused for every root.
+
+Every Recording response also carries `allowed_roots` (absolute roots in force, `[]` if none), `root_source`
+(`startup_cwd` | `explicit_env`), `root_status` (`valid` | `invalid` | `unavailable` | `invalidated`) and `root_reason`
+(null when valid; otherwise e.g. `filesystem_root`, `home_directory`, `home_directory_unavailable`, `shared_temp`,
+`shared_area`, `system_area`, `protected_path`, `protected_ancestor`, `empty_explicit_setting`,
+`invalid_explicit_setting`, `cwd_unavailable`, `directory_missing`, `directory_replaced`). These describe this MCP
+process, not the recording; a destination outside a valid root is `DESTINATION_NOT_ALLOWED` with `root_status` still
+`valid`. `status` reads them with `stat` only and changes nothing. Recording state is shared per device across MCP
+processes, but each process only writes below its own roots: a `stop` from another workspace is refused
+(`DESTINATION_NOT_ALLOWED`) before anything is persisted, so the original workspace (or a valid explicit root) can still
+stop it. This is not tenant isolation. `path` must be absolute, its parent must exist (never created), no component may be a symlink and an
 existing path is never overwritten. Files are created `0600`. Raw and text can contain secrets and are **not masked**.
 The server writes on its own filesystem, which the AI client may or may not share. Prefer a local directory outside
 iCloud/Dropbox/OneDrive/SMB/exFAT sync folders.

@@ -220,12 +220,63 @@ Size limit 256 MiB (268435456 bytes) applies to the raw span and the produced fi
 
 ## 9. Destination safety
 
-`NETWORK_LAB_RECORDING_ROOTS` (os.pathsep separated absolute paths) lists allowed roots. Unset/empty/invalid -> every
-start/save refused (`RECORDING_ROOTS_NOT_CONFIGURED`), including any invalid entry (no partial enablement). Roots must be
+`NETWORK_LAB_RECORDING_ROOTS` (os.pathsep separated absolute paths) lists allowed roots. Set-but-empty/invalid -> every
+start/save refused (`RECORDING_ROOTS_NOT_CONFIGURED`), including any invalid entry (no partial enablement); unset ->
+the startup working directory (section 9a, which supersedes the earlier "unset -> refused"). Roots must be
 absolute, normalised, existing directories and must neither lie inside nor contain (ancestors included) the protected
 area: repository checkout, lab root, `logs/terminal`, `logs/recording` (compared by realpath plus st_dev/st_ino, not
 string prefix). MCP server start never fails because of it. The environment is read per operation (it changes with a
 new MCP process).
+### 9a. Zero-configuration roots (supersedes "unset -> refused")
+
+Approved change: the rule above, "unset -> every start/save refused", no longer holds. Order of decision
+(`recording_roots.py`): (1) `NETWORK_LAB_RECORDING_ROOTS` set (even empty) -> only it, validated as above; empty ->
+`empty_explicit_setting`, invalid -> `invalid_explicit_setting`/`protected_path`/`protected_ancestor`, never a
+fallback; (2) unset -> the working directory the process inherited at start; (3) none usable -> Recording refused
+(`RECORDING_ROOTS_NOT_CONFIGURED`), terminal unaffected.
+
+Startup directory. The registered entry point is the `network-lab-mcp` console script of the editable install; there is
+no launcher script and nothing changes directory before Python starts (`lab.find_lab_root()` and `terminal._REPO_ROOT`
+are derived from `__file__`, not from the cwd). So `os.getcwd()` is read once, when `recording_roots` is first imported
+(imported by `mcp_server` at process start), resolved to its physical path, and kept with `st_dev`/`st_ino`. No
+launcher `cd` had to be removed, no internal argument or environment variable exists, `PWD` and `HOME` are never
+trusted as locations. A directly started server behaves identically. A launcher that did `cd` before starting Python
+would hide the client's directory; use the explicit variable then.
+
+Safety of the default root (checked on every use; the OS account home is from `pwd.getpwuid(getuid())`, a valid `HOME`
+is refused too, an unknown OS home fails closed): not `/`; not a home directory itself (compared by identity and
+case-folded realpath); not itself a shared temp directory (`/tmp`, `/var/tmp`, `tempfile.gettempdir()`) or broad shared
+area (`/Users`, `/home`, `/Volumes`, `/mnt`, `/opt`, `/srv`, `/private`, `/var`, ...); not inside a system area (`/bin`,
+`/sbin`, `/usr`, `/etc`, `/System`, `/Library`, `/Applications`, `/dev`, `/proc`, `/sys`, ...); not the protected area or
+inside it. A directory merely *containing* a protected area is allowed (explicit roots keep the stricter rule, both
+directions). Status of the root: `valid`; `invalid` (rule violated or bad setting); `unavailable` (cwd unknown / home
+unknown); `invalidated` (startup directory deleted or replaced after start: `directory_missing`/`directory_replaced`).
+The root is never re-derived from the current directory, and never re-enabled by recreating the path.
+
+Destination check against protected areas (all roots, in `_open_parent`, therefore at start, at the stop pre-check, at
+every save/retry and at publication recovery): the opened parent directory descriptor is walked upward with `..`
+descriptors and its `(st_dev, st_ino)` set is compared with every existing protected directory; independently the real
+destination path is compared case-folded with every protected path whether or not it exists, in three directions
+(inside it, equal to it, or a path that would occupy or block it as one of its ancestors), and the parent is compared by
+identity with the ancestors of each protected path. Anything uncertain is refused. A protected path created later is
+covered because the check runs on every operation; protected paths are fixed at `repo/logs/...`, `repo/lab` and the
+checkout itself, so none lies outside the checkout (investigated; nothing to add), and the generic check is exercised
+with isolated reserved paths in the tests. Limits: identity checks cannot stop an attacker with write access to the
+allowed root from racing renames between check and use beyond what the existing descriptor-based walk and the
+no-replace link publish already guarantee, and case-folding is conservative (it may refuse a distinct sibling that
+differs only in case).
+
+MCP Roots (investigated, not adopted). The installed SDK lets a server call `ServerSession.list_roots()` when a client
+advertises the capability, and clients may emit `roots/list_changed`. Roots are not used here: support differs by
+client, they would make the allowed location dynamic, and the approved boundary is the local user's launch. A possible
+future extension only.
+
+Stop from another workspace. State is per device and shared; the stop path first checks that this process may write the
+destination (`_destination_policy_refusal`) and, if not, refuses with `DESTINATION_NOT_ALLOWED` or
+`RECORDING_ROOTS_NOT_CONFIGURED` before taking any persistent step: no stop request, no boundary, no `FAILED`. The
+original workspace, or a valid explicit root containing the original destination, completes it. `status` only reads
+(`stat`) the roots; it still never re-validates the recording destination.
+
 Destination: absolute, normalised, lexically below a root, parent must exist (never created), no symlink components
 (walk from the root with `O_DIRECTORY|O_NOFOLLOW` dir fds), existing path refused (never overwritten), non-regular
 targets refused, re-validated at save time and on retry. Files 0600. Writes go to a temp file in the same directory

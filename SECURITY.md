@@ -236,8 +236,17 @@ of that session.
 
 ### Terminal Recording
 
-`terminal_read(recording=...)` copies a byte span of these raw logs into a file **you allow** through
-`NETWORK_LAB_RECORDING_ROOTS` (see [terminal_recording_design.md](docs/terminal_recording_design.md)). The copy has the
+`terminal_read(recording=...)` copies a byte span of these raw logs into a file below a root **you allow**: the
+working directory your MCP server inherited at startup when `NETWORK_LAB_RECORDING_ROOTS` is unset, or exactly the
+roots listed there (see [terminal_recording_design.md](docs/terminal_recording_design.md) section 9a). This replaced
+the earlier rule "no variable, no recording"; the trust boundary is the local user who registers and launches the MCP
+server (a tool caller can never choose or widen the root). The default root is refused when it is a home directory
+itself, the filesystem root, a shared temporary directory or system area, or the checkout (or inside it); protected
+areas (checkout, `lab/`, `logs/` including `logs/recording`, whether or not they exist yet) stay unwritable even when
+the default root is their ancestor; the startup directory is identified by device/inode and is never re-enabled once
+deleted or replaced. The startup directory is held in process memory only: it is not exported to the environment, to
+tmux, or to child processes, and no command-line argument carries it. Recording state is per device and shared by all
+MCP processes of the same checkout; that is a convenience, not an authorization boundary. The copy has the
 log's sensitivity and is not masked or sanitized in either `raw` or `text` format (text only strips control sequences);
 anything echoed after login, including a typed secret, can be in it. Defenses: the allow-list (roots may not contain or
 lie inside this checkout, `lab/` or `logs/`), absolute paths with an existing parent and no symlink component, no

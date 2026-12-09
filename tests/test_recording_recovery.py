@@ -168,14 +168,20 @@ def test_retry_with_new_path_keeps_offsets_and_excludes_new_output(env):
     assert dest.read_text() == "someone else's file"
 
 
-def test_retry_same_path_after_root_unset(env, monkeypatch):
+def test_stop_without_a_usable_root_is_refused_and_changes_nothing(env, monkeypatch):
+    # Intentional spec change (zero-configuration roots): a stop this process may not write is refused
+    # before anything is persisted; it no longer turns the recording into FAILED.
     s = rs.open_local_session("R1")
     rec("R1", action="start", path=str(env / "q.txt"))
-    monkeypatch.delenv(recording.ROOTS_ENV)
-    failed = rec("R1", action="stop")
-    assert failed["error_code"] == "RECORDING_ROOTS_NOT_CONFIGURED" and failed["retryable"] is True
+    before = state_file("R1")
+    monkeypatch.delenv(recording.ROOTS_ENV)  # the test process started in the repository: not a usable default root
+    refused = rec("R1", action="stop")
+    assert refused["error_code"] == "RECORDING_ROOTS_NOT_CONFIGURED" and refused["state"] == "RECORDING"
+    assert refused["root_status"] == "invalid" and refused["root_reason"] == "protected_path"
+    assert state_file("R1") == before and before["stop_requested_offset"] is None
     monkeypatch.setenv(recording.ROOTS_ENV, str(env))
-    assert rec("R1", action="stop")["state"] == "COMPLETED"
+    done = rec("R1", action="stop")
+    assert done["state"] == "COMPLETED" and done["start_offset"] == before["start_offset"]
 
 
 def test_unrecoverable_failure_needs_acknowledgement(env):

@@ -672,14 +672,34 @@ Instead of re-typing a long `show running-config` into a file, the AI can mark a
 `recording={"action": "stop"}` (`status` any time). The span is cut from the existing terminal log (no second
 `pipe-pane`), saved as analysis text or exact raw bytes with a SHA-256, and survives disconnects, `terminal_close`,
 MCP restarts and tmux loss (finishing as `PARTIAL`). It is not a new tool, never decides when a command is "done", and
-a Recording problem never blocks normal terminal use. Saving needs an explicit allow-list:
+a Recording problem never blocks normal terminal use.
+
+**No configuration is needed.** Start your AI client from the directory where you want evidence saved; the MCP server
+inherits that directory when it starts and uses it as the allowed save location:
+
+```bash
+cd /path/to/workspace
+claude
+```
+
+The workspace must already contain the destination's parent directory (Recording never creates directories). It is
+refused as the default location if it is a home directory itself, the filesystem root, a shared temporary directory or
+system area, or the Network Lab MCP checkout (or inside it); then start the client elsewhere. The location is fixed
+when the server starts: changing directory later, or in the client, changes nothing until the MCP server is
+restarted. Every Recording result reports `allowed_roots`, `root_source`, `root_status` and (when not valid)
+`root_reason`; `recording={"action":"status"}` shows them without changing anything.
+
+To choose the location explicitly instead (for example when a client does not start the server in its working
+directory), set the allow-list in the MCP registration; it then replaces the default entirely:
 
 ```bash
 claude mcp add --scope user -e NETWORK_LAB_RECORDING_ROOTS=/Users/me/work network-lab -- "$(pwd)/.venv/bin/network-lab-mcp"
 ```
 
-(`NETWORK_LAB_RECORDING_ROOTS` takes `:`-separated absolute directories outside this checkout; without it Recording is
-refused and everything else works. Do not change an existing registration without checking it first.) Files are `0600`,
+(`NETWORK_LAB_RECORDING_ROOTS` takes `:`-separated absolute directories that do not overlap this checkout. A variable
+that is set but empty -- for example an unexpanded `${VAR}` in a client config -- or invalid disables Recording and does
+not fall back to the default; remove it to use the default. Everything else keeps working. Do not change an existing
+registration without checking it first.) Files are `0600`,
 never overwrite existing files and are **not** masked: they can contain secrets. Details, limits (output
 synchronization is bounded-wait, not a completeness guarantee) and recovery: [MCP tool contract](docs/mcp_tools.md) and
 [Terminal Recording design](docs/terminal_recording_design.md).

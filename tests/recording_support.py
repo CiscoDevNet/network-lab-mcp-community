@@ -79,6 +79,10 @@ cfg = json.loads(sys.argv[1])
 terminal.TMUX_SOCKET_NAME = cfg["socket"]
 terminal.LOGS_ROOT = Path(cfg["logs"])
 recording.STATE_ROOT = Path(cfg["state"])
+if cfg.get("startup"):
+    from network_lab_mcp import recording_roots
+    os.environ.pop("NETWORK_LAB_RECORDING_ROOTS", None)
+    recording_roots.STARTUP = recording_roots.capture(cfg["startup"])
 recording.POLL_INTERVAL, recording.STABLE_WINDOW, recording.MAX_WAIT = 0.02, 0.12, 1.5
 point = cfg.get("crash")
 def fault(name):
@@ -101,14 +105,14 @@ print(json.dumps(res), flush=True)
 
 def child(
     device: str, rec: dict | None, *, crash: str | None = None, hold: float | None = None, wait=True,
-    at: float | None = None, pause_at: str | None = None, pause: float = 0.0,
+    at: float | None = None, pause_at: str | None = None, pause: float = 0.0, startup: str | None = None,
 ):
     """Run a Recording operation in a separate Python process (separate lock
     registry, real flock), optionally dying hard at a named fault point."""
     cfg = {
         "socket": terminal.TMUX_SOCKET_NAME, "logs": str(terminal.LOGS_ROOT), "state": str(recording.STATE_ROOT),
         "device": device, "rec": rec, "crash": crash, "hold": hold,
-        "at": at, "pause_at": pause_at, "pause": pause,
+        "at": at, "pause_at": pause_at, "pause": pause, "startup": startup,
     }
     proc = subprocess.Popen(
         [sys.executable, "-c", _CHILD % {"src": _SRC}, json.dumps(cfg)],

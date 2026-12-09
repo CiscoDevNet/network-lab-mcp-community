@@ -696,7 +696,9 @@ on a piped pane toggles it off). At session creation `_create_logged_session()` 
 has finished. `recording.py` keeps per-device state in `logs/recording/`, uses its own in-process lock plus `flock`
 (order: Recording lock, then at most briefly the Terminal I/O lock), and hooks `terminal_close`, dead-pane
 re-creation and the log-deletion plans with a bounded best-effort wait so that Recording never blocks the terminal
-lifecycle. `recording_text.py` is the streaming raw-to-text converter.
+lifecycle. `recording_text.py` is the streaming raw-to-text converter; `recording_roots.py` decides where recordings may be
+saved (explicit `NETWORK_LAB_RECORDING_ROOTS`, else the safe startup working directory captured at process start --
+design doc section 9a).
 
 ### Terminal log deletion
 

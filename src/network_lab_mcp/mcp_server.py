@@ -149,8 +149,19 @@ def terminal_read(
       recording={"action":"status"}           (read-only; also after close)
       recording={"action":"stop"}             (optionally {"path": ...} only to
                                                retry a failed save elsewhere)
-    `path` must be absolute, below a root listed in NETWORK_LAB_RECORDING_ROOTS,
-    with an existing parent; existing files are never overwritten. Start
+    `path` must be absolute, below an allowed recording root, with an existing
+    parent (never created); existing files are never overwritten and protected
+    Network Lab MCP areas are never written. Allowed roots: if
+    NETWORK_LAB_RECORDING_ROOTS is unset, the MCP server's startup working
+    directory (when safe: not a home directory, filesystem root, shared temp
+    or system area, nor inside the Network Lab MCP repository); if it is set,
+    only those roots (an empty or invalid value disables recording, with no
+    fallback). Roots are fixed when the server starts: changing directory
+    later does not change them. Every recording result reports allowed_roots,
+    root_source (startup_cwd|explicit_env), root_status (valid|invalid|
+    unavailable|invalidated) and, when not valid, root_reason; use
+    recording={"action":"status"} (read-only) to see them and pick a path
+    below an allowed root. Start
     needs a managed session opened by terminal_open with confirmed login.
     Meanwhile terminal_send/terminal_read keep working normally, and saving
     does not depend on how often or with what `lines` you read. The result
