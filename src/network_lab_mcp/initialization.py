@@ -7,9 +7,11 @@ One implementation serves the CLI, the MCP server and the installer.
 
 * A package-installed (or explicit) data root is initialized on a normal start
   only when the directory does not exist at all. It is built completely in a
-  private staging directory next to it and moved into place with one rename,
-  so an interrupted run leaves either nothing or a complete environment, never
-  a half-initialized data root. Concurrent starts are serialized by a lock
+  private staging directory next to it and moved into place with one rename
+  onto a name it has just claimed with ``mkdir`` (an existing directory, even
+  an empty one, is never replaced), so an interrupted run leaves nothing, an
+  empty directory that later starts refuse to use, or a complete environment,
+  never a half-initialized data root. Concurrent starts are serialized by a lock
   file beside the data root, and the state is checked again once the lock is
   held.
 * A Source Checkout is initialized only when the installer asks for it. Its
@@ -192,6 +194,10 @@ class _InitLock:
             fd = os.open(str(self._path), os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
         except OSError as exc:
             raise InitializationError(f"Cannot open the initialization lock '{self._path.name}': {exc.strerror}.") from exc
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            os.close(fd)
+            raise InitializationError(f"The initialization lock '{self._path.name}' is not a plain file owned by this user; it was not used.")
         deadline = time.monotonic() + LOCK_WAIT_SECONDS
         while True:
             try:
@@ -378,6 +384,45 @@ def _lab_tree_files() -> list[tuple[str, bytes, int]]:
     return files
 
 
+def _publish_directory(staging: Path, root: Path) -> None:
+    """Move the completed `staging` directory to `root` without ever replacing
+    something that is already there.
+
+    ``rename`` alone is not enough: onto an existing *empty* directory it
+    succeeds and silently replaces it, and Python has no portable no-replace
+    flag. So the name is claimed first with ``mkdir``, which fails when anything
+    exists at `root` (a file, a link, an empty or a non-empty directory). The
+    rename then lands on the empty directory this call just created; if anyone
+    put something into it in the meantime the rename fails (ENOTEMPTY) and that
+    content is left untouched. Staging sits beside `root`, on the same file
+    system; a different file system fails with EXDEV and nothing is published.
+
+    A stop between the ``mkdir`` and the ``rename`` leaves an empty data root,
+    which a later start recognizes as an existing empty directory and refuses
+    to initialize (it never mistakes it for a finished environment). This
+    coordinates Network Lab MCP processes (which also hold the initialization
+    lock); a program that ignores the lock and recreates the path in the instant
+    between the claim and the rename is outside what can be prevented.
+    """
+    try:
+        os.mkdir(root, 0o700)
+    except FileExistsError:
+        raise InitializationError(f"'{root}' appeared while it was being created; nothing was changed.") from None
+    except OSError as exc:
+        raise InitializationError(f"Cannot create the data directory '{root}': {exc.strerror}.") from exc
+    try:
+        os.rename(staging, root)
+    except OSError as exc:
+        try:
+            os.rmdir(root)  # only the empty directory claimed above; fails if anything was put into it
+        except OSError:
+            pass
+        if exc.errno == errno.EXDEV:
+            raise InitializationError(f"'{root}' is on a different file system than its staging directory; nothing was published.") from exc
+        raise InitializationError(f"Cannot publish the data directory '{root}': {exc.strerror}. Existing content was not changed.") from exc
+    _fsync_dir(root.parent)
+
+
 def initialize_data_root(context: execution_context.ExecutionContext) -> InitializationResult:
     """Create the data root of a package-installed or explicit context.
 
@@ -428,10 +473,7 @@ def initialize_data_root(context: execution_context.ExecutionContext) -> Initial
                 raise InitializationError("Unexpected existing manifest while creating the environment.")
             for path in (lab, staging):
                 _fsync_dir(path)
-            if os.path.lexists(root):
-                raise InitializationError(f"'{root}' appeared while it was being created; nothing was changed.")
-            os.rename(staging, root)
-            _fsync_dir(parent)
+            _publish_directory(staging, root)
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)  # our own staging directory only
             raise
