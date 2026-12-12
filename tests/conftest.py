@@ -20,8 +20,28 @@ import tempfile
 import time
 from pathlib import Path
 
+import atexit
+
 import pytest
 import yaml
+
+import isolation_guard
+
+# Confine the whole run before anything else can reach a real user environment.
+# Launched through tests/isolated_run.py the root already exists (and child
+# Python processes carry the guard too); a plain `pytest` creates its own.
+if not isolation_guard.install_from_environment():
+    _own_root = isolation_guard.new_root()
+    os.environ.update(isolation_guard.environment(_own_root, dict(os.environ)))
+    for _name in isolation_guard.SCRUBBED:
+        if not _name.startswith("PIPX"):
+            os.environ.pop(_name, None)
+    os.environ["PYTHONPATH"] = os.pathsep.join(
+        [str(Path(__file__).resolve().parent / "isolation_site")]
+        + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else [])
+    )
+    isolation_guard.install(_own_root)
+    atexit.register(shutil.rmtree, str(_own_root), True)
 
 from network_lab_mcp import terminal
 
@@ -131,7 +151,8 @@ def _isolated_tmux_socket():
     redirected, which has no bearing on which remote device is reached."""
     # /tmp (not the platform default under /var/folders on macOS): keeps
     # the Unix socket path well under the ~104-byte sun_path limit.
-    tmpdir = tempfile.mkdtemp(prefix="nlm-", dir="/tmp")
+    # (inside the run's isolation root, which is itself under /tmp)
+    tmpdir = tempfile.mkdtemp(prefix="nlm-", dir=os.environ["TMUX_TMPDIR"])
     os.chmod(tmpdir, 0o700)
     created_real_path = os.path.realpath(tmpdir)
     created_inode = os.lstat(created_real_path).st_ino

@@ -1,0 +1,116 @@
+# Copyright 2026 Cisco Systems, Inc. and its affiliates
+#
+# SPDX-License-Identifier: Apache-2.0
+"""Self-tests of the isolation guard. Nothing here contacts a tmux server: the
+guard rejects before execution, and accepted calls use `tmux -V`."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import isolation_guard as guard
+
+RUN = str(Path(__file__).resolve().parent / "isolated_run.py")
+
+
+def isolated(code: str, *extra_env: str) -> subprocess.CompletedProcess:
+    """Run python code inside a fresh isolation root through the launcher."""
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH",)}
+    env.update(dict(item.split("=", 1) for item in extra_env))
+    return subprocess.run(
+        [sys.executable, RUN, "--", sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=60
+    )
+
+
+def test_this_run_is_confined_to_an_isolation_root():
+    root = Path(os.environ[guard.ROOT_ENV]).resolve()
+    for key in ("HOME", "TMUX_TMPDIR", "XDG_RUNTIME_DIR", "TMPDIR", "PIPX_HOME", "PIPX_BIN_DIR"):
+        assert Path(os.path.realpath(os.environ[key])).is_relative_to(root), key
+    assert Path(os.environ["HOME"]).resolve() != guard.real_home()
+    for key in ("TMUX", "TMUX_PANE", "NETWORK_LAB_HOME"):
+        assert key not in os.environ
+
+
+def test_launcher_scrubs_real_installation_variables():
+    out = isolated(
+        "import os;print(sorted(k for k in ('TMUX','TMUX_PANE','NETWORK_LAB_HOME','VIRTUAL_ENV','SSH_AUTH_SOCK') if k in os.environ))",
+        "TMUX=/x,1,0", "TMUX_PANE=%1", "NETWORK_LAB_HOME=/real/home", "VIRTUAL_ENV=/real/venv", "SSH_AUTH_SOCK=/real/agent",
+    )
+    assert out.stdout.strip() == "[]", out
+
+
+def test_child_python_processes_carry_the_guard():
+    code = (
+        "import subprocess,sys\n"
+        "try:\n subprocess.run(['tmux','-S','/tmp/outside-socket','-V'])\n print('NOT-REFUSED')\n"
+        "except Exception as e:\n print(type(e).__name__)\n"
+        "r=subprocess.run([sys.executable,'-c',"
+        "'import subprocess\\ntry:\\n subprocess.run([\"tmux\",\"-S\",\"/tmp/x\",\"-V\"])\\n print(\"NOT-REFUSED\")\\nexcept Exception as e:\\n print(type(e).__name__)'],"
+        "capture_output=True,text=True);print(r.stdout.strip())"
+    )
+    out = isolated(code)
+    assert out.stdout.split() == ["IsolationViolation", "IsolationViolation"], out
+
+
+def test_default_socket_directory_outside_root_is_refused():
+    out = isolated(
+        "import os,subprocess\nos.environ.pop('TMUX_TMPDIR')\n"
+        "try:\n subprocess.run(['tmux','-L','network-lab-mcp','list-sessions'])\n print('NOT-REFUSED')\n"
+        "except Exception as e:\n print(type(e).__name__)"
+    )
+    assert out.stdout.strip() == "IsolationViolation", out
+
+
+def test_explicit_env_for_a_child_must_stay_isolated():
+    out = isolated(
+        "import subprocess\n"
+        "for env in ({'PATH':'/usr/bin'},{'TMUX_TMPDIR':'/var/tmp'},{'TMUX':'/x'}):\n"
+        " try:\n  subprocess.run(['tmux','-L','n','-V'],env=env);print('NOT-REFUSED')\n"
+        " except Exception as e:\n  print(type(e).__name__)"
+    )
+    assert out.stdout.split() == ["IsolationViolation"] * 3, out
+
+
+def test_symlink_pointing_outside_the_root_is_refused():
+    out = isolated(
+        "import os,subprocess\nroot=os.environ['NETWORK_LAB_TEST_ISOLATION_ROOT']\n"
+        "os.symlink('/tmp',root+'/link')\n"
+        "try:\n subprocess.run(['tmux','-S',root+'/link/s','-V']);print('NOT-REFUSED')\n"
+        "except Exception as e:\n print(type(e).__name__)"
+    )
+    assert out.stdout.strip() == "IsolationViolation", out
+
+
+def test_isolated_tmux_calls_are_not_obstructed_and_use_the_isolated_directory():
+    out = isolated(
+        "import os,subprocess\n"
+        "r=subprocess.run(['tmux','-L','network-lab-mcp','-V'],capture_output=True,text=True);print(r.returncode)\n"
+        "r=subprocess.run(['tmux','-S',os.environ['TMUX_TMPDIR']+'/s','-V'],capture_output=True,text=True);print(r.returncode)\n"
+        "print(os.environ['TMUX_TMPDIR'].startswith(os.environ['NETWORK_LAB_TEST_ISOLATION_ROOT']))"
+    )
+    assert out.stdout.split() == ["0", "0", "True"], out
+
+
+def test_launcher_removes_only_the_root_it_created(tmp_path):
+    kept = tmp_path / "mine"
+    kept.mkdir()
+    subprocess.run([sys.executable, RUN, "--root", str(kept), "--", sys.executable, "-c", "pass"], check=True)
+    assert kept.is_dir()
+    out = isolated("import os;print(os.environ['NETWORK_LAB_TEST_ISOLATION_ROOT'])")
+    assert not Path(out.stdout.strip()).exists()
+
+
+def test_install_refuses_a_home_outside_the_root(tmp_path, monkeypatch):
+    other = tmp_path / "other"
+    other.mkdir()
+    code = (
+        "import sys;sys.path.insert(0,%r)\nimport isolation_guard as g, os\n"
+        "try:\n g.install(%r)\nexcept g.IsolationViolation as e:\n print('REFUSED')\n"
+    ) % (str(Path(__file__).resolve().parent), str(other))
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={"PATH": os.environ["PATH"], "HOME": str(guard.real_home())})
+    assert out.stdout.strip() == "REFUSED", out
