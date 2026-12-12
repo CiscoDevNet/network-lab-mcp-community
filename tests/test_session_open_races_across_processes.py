@@ -161,3 +161,25 @@ def test_a_different_device_is_not_held_up_by_a_busy_one(env):
     finally:
         holder.kill()
         holder.wait(10)
+
+
+def test_the_read_only_monitor_is_never_held_up_by_a_busy_session(env):
+    name = terminal.derive_production_session_name("R1")
+    terminal._ensure_managed_session(name, ["bash", "--noprofile", "--norc"], log_device_name="R1")
+    path = session_locks.lock_path(terminal._tmux_socket_name(), name)
+    holder = subprocess.Popen(
+        [sys.executable, "-c",
+         f"import sys,time; sys.path.insert(0,{SRC!r}); from network_lab_mcp import session_locks as s; "
+         "l=s.ProcessLock(sys.argv[1],'h'); l.acquire(); print('LOCKED',flush=True); time.sleep(60)", path],
+        stdout=subprocess.PIPE, text=True,
+    )
+    try:
+        assert holder.stdout.readline().strip() == "LOCKED"
+        started = time.monotonic()
+        snapshot = terminal.capture_device_terminal_view("R1", 20)
+        candidates = terminal.list_monitor_candidate_device_ids()
+        assert time.monotonic() - started < 5  # observation did not wait for the lock (which is held for a minute)
+        assert snapshot is not None and "R1" in candidates
+    finally:
+        holder.kill()
+        holder.wait(10)
