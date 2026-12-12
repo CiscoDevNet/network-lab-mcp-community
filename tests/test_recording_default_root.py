@@ -114,7 +114,10 @@ def test_overbroad_default_roots_are_refused_with_reasons(tmp_path, monkeypatch)
     home = os.path.realpath(os.path.expanduser("~"))
     assert _problem(home) == "home_directory"
     assert _problem("/tmp") == "shared_temp"
-    assert _problem(os.path.dirname(home)) in ("shared_area",)
+    # the directory that holds home directories is a broad shared area (independent of where this run's HOME is)
+    for area in ("/Users", "/home"):
+        if os.path.isdir(area):
+            assert _problem(area) == "shared_area"
     assert _problem("/usr/local") == "system_area" or not os.path.isdir("/usr/local")
     assert _problem(tmp_path) is None  # an isolated test workspace is fine
     # HOME env pointing elsewhere: both homes are refused, and a missing/odd HOME does not unlock the OS one

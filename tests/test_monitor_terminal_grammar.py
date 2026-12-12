@@ -14,7 +14,7 @@ the old `monitor terminal <device-id>` (see test_old_monitor_terminal_*
 below -- the old word order must no longer parse at all).
 
 Uses the isolated `lab_root` fixture and monkeypatches
-`terminal.list_device_sessions` where a test doesn't care about real tmux
+`terminal.list_monitor_candidate_device_ids` where a test doesn't care about real tmux
 state, so these stay fast and hardware-independent."""
 
 from __future__ import annotations
@@ -139,14 +139,14 @@ def test_old_monitor_bare_not_offered_at_root():
 
 
 def test_committed_topology_device_is_offered(lab_root, monkeypatch):
-    monkeypatch.setattr("network_lab_mcp.terminal.list_device_sessions", lambda: [])
+    monkeypatch.setattr("network_lab_mcp.terminal.list_monitor_candidate_device_ids", lambda: [])
     session = cfgmod.CliSession(lab_root)
     ctx = climain.build_context(session)
     assert set(ctx.monitor_terminal_device_ids) == {"R1", "R2"}
 
 
 def test_uncommitted_candidate_device_is_not_leaked(lab_root, monkeypatch):
-    monkeypatch.setattr("network_lab_mcp.terminal.list_device_sessions", lambda: [])
+    monkeypatch.setattr("network_lab_mcp.terminal.list_monitor_candidate_device_ids", lambda: [])
     session = cfgmod.CliSession(lab_root)
     session.enter_configure()
     session.apply_topology_definition_plan(session.plan_topology_definition("sample_lab"))
@@ -157,10 +157,7 @@ def test_uncommitted_candidate_device_is_not_leaked(lab_root, monkeypatch):
 
 
 def test_existing_session_device_outside_topology_is_offered(lab_root, monkeypatch):
-    monkeypatch.setattr(
-        "network_lab_mcp.terminal.list_device_sessions",
-        lambda: [{"device": "R9_SESSION_ONLY", "session_name": "network-lab-device-R9_SESSION_ONLY", "state": "running"}],
-    )
+    monkeypatch.setattr("network_lab_mcp.terminal.list_monitor_candidate_device_ids", lambda: ["R9_SESSION_ONLY"])
     session = cfgmod.CliSession(lab_root)
     ctx = climain.build_context(session)
     assert "R9_SESSION_ONLY" in ctx.monitor_terminal_device_ids
@@ -171,8 +168,7 @@ def test_discovery_only_device_is_offered(lab_root, monkeypatch):
     # A device being discovered for the first time may not yet
     # be in the committed topology or have a managed session at all -- its
     # live Discovery activity must still be a valid monitor target.
-    monkeypatch.setattr("network_lab_mcp.terminal.list_device_sessions", lambda: [])
-    monkeypatch.setattr("network_lab_mcp.terminal.list_discovery_device_ids", lambda: ["R9_DISCOVERY_ONLY"])
+    monkeypatch.setattr("network_lab_mcp.terminal.list_monitor_candidate_device_ids", lambda: ["R9_DISCOVERY_ONLY"])
     session = cfgmod.CliSession(lab_root)
     ctx = climain.build_context(session)
     assert "R1" in ctx.monitor_terminal_device_ids  # sanity: fixture still works
@@ -181,15 +177,14 @@ def test_discovery_only_device_is_offered(lab_root, monkeypatch):
 
 
 def test_no_extra_devices_offered_when_no_discovery_sessions_exist(lab_root, monkeypatch):
-    monkeypatch.setattr("network_lab_mcp.terminal.list_device_sessions", lambda: [])
-    monkeypatch.setattr("network_lab_mcp.terminal.list_discovery_device_ids", lambda: [])
+    monkeypatch.setattr("network_lab_mcp.terminal.list_monitor_candidate_device_ids", lambda: [])
     session = cfgmod.CliSession(lab_root)
     ctx = climain.build_context(session)
     assert set(ctx.monitor_terminal_device_ids) == {"R1", "R2"}
 
 
 def test_unknown_arbitrary_device_prints_bounded_error(lab_root, monkeypatch, capsys):
-    monkeypatch.setattr("network_lab_mcp.terminal.list_device_sessions", lambda: [])
+    monkeypatch.setattr("network_lab_mcp.terminal.list_monitor_candidate_device_ids", lambda: [])
     session = cfgmod.CliSession(lab_root)
     ok = climain.execute_command_line(session, "terminal monitor TOTALLY_UNKNOWN")
     assert ok is False
