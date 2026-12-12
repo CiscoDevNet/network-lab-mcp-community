@@ -181,7 +181,7 @@ Things to know:
   in a bin directory (by default `~/.local/bin` for both). Neither replaces a command it does not own. When both
   target the same directory, whichever was installed first keeps the name: `install.sh` reports the conflict and
   exits 3, and `pipx` (checked with pipx 1.21.1; other versions may differ) prints a warning that it left the existing
-  file in place and still exits 0, so read its message. A *dangling* symlink is replaced by pipx, and `pipx install --force` (or any `--force` reinstall) deliberately replaces command links that already exist, including a checkout's: the checkout and its data are untouched and its absolute commands keep working, but the bare names then run the pipx copy. Avoid `--force` when both share a bin directory, or give pipx its own `PIPX_BIN_DIR`. Installation success and
+  file in place and still exits 0, so read its message. A *dangling* symlink is replaced by pipx. Only an explicit `pipx install --force` replaces command links that already exist, including a checkout's: the checkout and its data are untouched and its absolute commands keep working, but the bare names then run the pipx copy. The ordinary pipx operations do not do this: with a checkout's links in the shared bin directory, `pipx install`, `pipx upgrade`, `pipx reinstall` and `pipx uninstall` (pipx 1.21.1, tested without `--force`) all left the checkout's links alone, the first three with a warning, and kept every user's data. This is pipx's own behavior and only happens when you ask for it; avoid `--force` when both share a bin directory, or give pipx its own `PIPX_BIN_DIR`. Installation success and
   command resolution are separate facts: always check which program a bare name runs
   (`command -v network-lab`, `network-lab doctor`) and, when it is not the one you want, run the installation's
   absolute path (printed by `./install.sh`, or `<pipx venv>/bin/network-lab`), or put its bin directory first on
@@ -245,8 +245,11 @@ installation you mean.
 
 - **Source Checkout**: update the sources with your own git workflow, then run `./install.sh` again. It is
   idempotent; it reuses `.venv`, refreshes the editable installation and leaves `lab/` and `logs/` alone.
-- **Package Installed**: install the newer wheel over the old one (`pipx install --force <wheel>` or
-  `pip install --upgrade <wheel>`). Data under the data root is untouched.
+- **Package Installed**: `pipx upgrade network-lab-mcp` (for an index or URL install) or `pip install --upgrade
+  <wheel>`; for a local wheel, `pipx uninstall network-lab-mcp` followed by `pipx install <new wheel>`, or
+  `pipx install --force <new wheel>`. `--force` is the only one of these that also replaces command links owned by
+  another installation (see "Installing both kinds on one machine"); the others do not. Data under the data root is
+  untouched by all of them.
 - **Removal**: `pipx uninstall network-lab-mcp` (or `pip uninstall network-lab-mcp`) removes the program only. The
   data root (including any access-info you created) is **kept**; delete it yourself if you want it gone. For a Source
   Checkout, remove the two links in the bin directory and the checkout directory as you see fit.
@@ -293,8 +296,8 @@ mkdir -p "$PIPX_BIN_DIR"; export PATH="$PIPX_BIN_DIR:$PATH"
    appears with `lab/`, `state/` and `init-manifest.json`.
 3. Both together: repeat 1 and 2 in one `HOME`; commands conflict in the bin directory as described above; run each by absolute path
    and check `doctor` shows different data roots and tmux sockets.
-4. Preservation: edit `~/.network-lab/lab/settings.yaml`, `pipx install --force` the wheel (and a wheel with a higher version),
-   `pipx uninstall`, reinstall: the data must be unchanged.
+4. Preservation: edit `~/.network-lab/lab/settings.yaml`, then `pipx upgrade` (with a higher version available), `pipx
+   reinstall`, `pipx uninstall` and `pipx install` again: the data must be unchanged.
 5. Remove the throwaway `HOME` and `TMUX_TMPDIR` afterwards.
 
 ## Limitations
