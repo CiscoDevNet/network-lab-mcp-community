@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import pwd
 import shutil
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
@@ -27,6 +28,11 @@ ROOT_ENV = "NETWORK_LAB_TEST_ISOLATION_ROOT"
 # Set only by a plain `pytest` run whose operator deliberately switched on the real-lab tests
 # (NETWORK_LAB_REAL_TESTS=1): those tests must be able to start ssh/telnet. The launcher never sets it.
 REMOTE_ACCESS_ENV = "NETWORK_LAB_TEST_REMOTE_ACCESS"
+# Set by the launcher (never by a test): "PARENT:PREFIX". A tmux socket directory that is a private directory of
+# this user, directly inside PARENT and named PREFIX*, is accepted although it is outside the isolation root. It
+# exists for a test suite under examination (the original main) that makes its own disposable tmux directory in
+# /tmp; the real socket directory (/tmp/tmux-<uid>) never matches.
+PRIVATE_TMUX_DIR_ENV = "NETWORK_LAB_TEST_PRIVATE_TMUX_DIR"
 
 # Variables that select (or leak) a real user installation or tmux server.
 SCRUBBED = (
@@ -126,6 +132,27 @@ def _inside(path: str, root: Path) -> bool:
         return False
 
 
+def _is_allowed_private_tmux_dir(path: str) -> bool:
+    rule = os.environ.get(PRIVATE_TMUX_DIR_ENV, "")
+    if ":" not in rule:
+        return False
+    parent, _, prefix = rule.partition(":")
+    if not prefix or not prefix.replace("-", "").replace("_", "").isalnum():
+        return False
+    # `path` is the socket directory (`<TMUX_TMPDIR>/tmux-<uid>`) or a -S socket path; examine its private parent.
+    real = Path(os.path.realpath(path))
+    candidate = real
+    while candidate.parent != Path(os.path.realpath(parent)) and candidate.parent != candidate:
+        candidate = candidate.parent
+    if candidate.parent != Path(os.path.realpath(parent)) or not candidate.name.startswith(prefix):
+        return False
+    try:
+        info = os.lstat(candidate)
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077
+
+
 def _socket_directory(env: dict) -> str:
     base = env.get("TMUX_TMPDIR") or "/tmp"
     return os.path.join(base, f"tmux-{os.getuid()}")
@@ -155,11 +182,11 @@ def check_tmux_command(argv: list, env: Optional[dict], root: Path) -> None:
             continue
         index += 1
     if explicit is not None:
-        if not _inside(explicit, root):
+        if not _inside(explicit, root) and not _is_allowed_private_tmux_dir(explicit):
             raise IsolationViolation(f"tmux -S socket is outside the isolation root: {explicit}")
         return
     directory = _socket_directory(effective)
-    if not _inside(directory, root):
+    if not _inside(directory, root) and not _is_allowed_private_tmux_dir(directory):
         raise IsolationViolation(f"tmux socket directory is outside the isolation root: {directory}")
     del named  # a socket name is fine once its directory is isolated
 

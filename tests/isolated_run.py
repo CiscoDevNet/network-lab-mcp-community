@@ -33,6 +33,11 @@ def main(argv=None) -> int:
         "--pythonpath", action="append", default=[],
         help="a directory to put on PYTHONPATH after the guard's own (any inherited PYTHONPATH is discarded)",
     )
+    parser.add_argument(
+        "--private-tmux-dir", metavar="PARENT:PREFIX",
+        help="also accept tmux socket directories that are private directories of this user directly inside PARENT named "
+        "PREFIX* (for a suite under examination that creates its own disposable tmux directory there)",
+    )
     parser.add_argument("--no-bytecode", action="store_true", help="do not write .pyc files (keeps a checkout under test untouched)")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     ns = parser.parse_args(argv)
@@ -44,6 +49,8 @@ def main(argv=None) -> int:
     root.mkdir(parents=True, exist_ok=True)
     env = guard.environment(root)
     env["PYTHONPATH"] = os.pathsep.join([str(HERE / "isolation_site"), *ns.pythonpath])
+    if ns.private_tmux_dir:
+        env[guard.PRIVATE_TMUX_DIR_ENV] = ns.private_tmux_dir
     if ns.no_bytecode:
         env["PYTHONDONTWRITEBYTECODE"] = "1"
     try:

@@ -7,8 +7,10 @@ guard rejects before execution, and accepted calls use `tmux -V`."""
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -197,3 +199,28 @@ def test_launcher_ends_the_tmux_servers_of_the_root_it_created():
             break
         time.sleep(0.1)
     assert gone, "the tmux server of the removed isolation root is still running"
+
+
+def test_a_private_disposable_tmux_directory_is_accepted_only_when_the_launcher_allows_it_and_it_is_private(tmp_path):
+    outside = Path(tempfile.mkdtemp(prefix="nlmx-", dir="/tmp"))
+    os.chmod(outside, 0o700)
+    open_dir = Path(tempfile.mkdtemp(prefix="nlmx-", dir="/tmp"))
+    os.chmod(open_dir, 0o755)
+    try:
+        code = (
+            "import os,subprocess\n"
+            "def probe(d):\n"
+            " try:\n  return subprocess.run(['tmux','-L','n','-V'],env={'PATH':os.environ['PATH'],'TMUX_TMPDIR':d},capture_output=True).returncode\n"
+            " except Exception as e:\n  return type(e).__name__\n"
+            "print(probe(%r)); print(probe(%r)); print(probe('/tmp')); print(probe('/var/tmp'))\n" % (str(outside), str(open_dir))
+        )
+        refused = isolated(code)
+        allowed = subprocess.run(
+            [sys.executable, RUN, "--private-tmux-dir", "/tmp:nlmx-", "--", sys.executable, "-c", code],
+            capture_output=True, text=True, env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"}, timeout=60,
+        )
+    finally:
+        shutil.rmtree(outside, ignore_errors=True)
+        shutil.rmtree(open_dir, ignore_errors=True)
+    assert refused.stdout.split() == ["IsolationViolation"] * 4, refused
+    assert allowed.stdout.split() == ["0", "IsolationViolation", "IsolationViolation", "IsolationViolation"], allowed
