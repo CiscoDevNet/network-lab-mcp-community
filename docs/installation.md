@@ -165,7 +165,7 @@ Things to know:
   in a bin directory (by default `~/.local/bin` for both). Neither replaces a command it does not own. When both
   target the same directory, whichever was installed first keeps the name: `install.sh` reports the conflict and
   exits 3, and `pipx` (checked with pipx 1.21.1; other versions may differ) prints a warning that it left the existing
-  file in place and still exits 0, so read its message. A *dangling* symlink is replaced by pipx. Installation success and
+  file in place and still exits 0, so read its message. A *dangling* symlink is replaced by pipx, and `pipx install --force` (or any `--force` reinstall) deliberately replaces command links that already exist, including a checkout's: the checkout and its data are untouched and its absolute commands keep working, but the bare names then run the pipx copy. Avoid `--force` when both share a bin directory, or give pipx its own `PIPX_BIN_DIR`. Installation success and
   command resolution are separate facts: always check which program a bare name runs
   (`command -v network-lab`, `network-lab doctor`) and, when it is not the one you want, run the installation's
   absolute path (printed by `./install.sh`, or `<pipx venv>/bin/network-lab`), or put its bin directory first on
