@@ -42,7 +42,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from network_lab_mcp import connection_safety, execution_context, hostkey_tofu, ssh_isolation, tunnel_safety
+from network_lab_mcp import connection_safety, execution_context, hostkey_tofu, session_locks, ssh_isolation, tunnel_safety
 
 _CONTEXT = execution_context.current_context_or_none()
 
@@ -284,16 +284,25 @@ def production_device_name(session_name: str) -> str:
 # cross-device contention.
 # --------------------------------------------------------------------------
 
-_session_locks: dict[str, threading.Lock] = {}
+_session_locks: dict[str, session_locks.ProcessLock] = {}
 _registry_guard = threading.Lock()
 
+# How long an operation waits for another process (or thread) that is working
+# on the same session before it gives up with a clear error.
+SESSION_LOCK_TIMEOUT = session_locks.DEFAULT_TIMEOUT
 
-def _session_lock(session_name: str) -> threading.Lock:
+
+def _session_lock(session_name: str) -> "session_locks.ProcessLock":
+    """The lock for one session on the current tmux socket: exclusive across
+    threads and across Network Lab MCP processes (see session_locks)."""
+    path = session_locks.lock_path(_tmux_socket_name(), session_name)
     with _registry_guard:
-        lock = _session_locks.get(session_name)
+        lock = _session_locks.get(path)
         if lock is None:
-            lock = threading.Lock()
-            _session_locks[session_name] = lock
+            lock = session_locks.ProcessLock(
+                path, f"The terminal session for '{session_name}'", timeout=lambda: SESSION_LOCK_TIMEOUT, error=TerminalError
+            )
+            _session_locks[path] = lock
         return lock
 
 
