@@ -48,6 +48,7 @@ if not isolation_guard.install_from_environment():
     )
     isolation_guard.install(_own_root)
     atexit.register(shutil.rmtree, str(_own_root), True)
+    atexit.register(isolation_guard.stop_tmux_servers_in, _own_root)  # runs first (last registered)
 
 from network_lab_mcp import terminal
 

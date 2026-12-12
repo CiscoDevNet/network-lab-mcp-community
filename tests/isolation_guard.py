@@ -55,6 +55,37 @@ class IsolationViolation(RuntimeError):
     """An operation would reach outside the isolation root."""
 
 
+def stop_tmux_servers_in(root: Path) -> int:
+    """End the tmux servers that live in `root`'s own socket directory, so removing the
+    root does not strand them. Each session in each socket found there is killed by
+    name (a server with no session left exits by itself); only sockets whose path
+    resolves inside `root` are ever addressed. Returns the number of sessions killed."""
+    root = Path(root).resolve()
+    killed = 0
+    try:
+        sockets = [
+            sock for directory in (root / "t").rglob(f"tmux-{os.getuid()}") if directory.is_dir() and not directory.is_symlink()
+            for sock in directory.iterdir() if sock.is_socket()
+        ]
+    except OSError:
+        return 0
+    for sock in sockets:
+        if not _inside(str(sock), root):
+            continue
+        base = ["tmux", "-S", str(sock)]
+        try:
+            listing = subprocess.run(base + ["list-sessions", "-F", "#{session_name}"], capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        for name in listing.stdout.split() if listing.returncode == 0 else []:
+            try:
+                subprocess.run(base + ["kill-session", "-t", name], capture_output=True, timeout=15)
+                killed += 1
+            except (OSError, subprocess.SubprocessError):
+                pass
+    return killed
+
+
 def real_home() -> Path:
     return Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 

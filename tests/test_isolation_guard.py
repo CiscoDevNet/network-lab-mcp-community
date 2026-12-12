@@ -177,3 +177,23 @@ def test_a_deliberate_real_lab_run_keeps_its_switch_and_may_start_remote_tools_b
         import shutil
         shutil.rmtree(root, ignore_errors=True)
     assert out.stdout.split() == ["1", "0", "IsolationViolation"], out
+
+
+def test_launcher_ends_the_tmux_servers_of_the_root_it_created():
+    code = (
+        "import os,subprocess\n"
+        "subprocess.run(['tmux','-L','probe','new-session','-d','-s','s1','sleep','300'],check=True)\n"
+        "r=subprocess.run(['tmux','-L','probe','display-message','-p','#{pid}'],capture_output=True,text=True)\n"
+        "print(r.stdout.strip())\n"
+    )
+    out = isolated(code)
+    pid = int(out.stdout.strip())
+    gone = False
+    import time
+    for _ in range(50):
+        probe = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
+        if not probe.stdout.strip():
+            gone = True
+            break
+        time.sleep(0.1)
+    assert gone, "the tmux server of the removed isolation root is still running"

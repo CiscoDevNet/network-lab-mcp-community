@@ -50,6 +50,7 @@ def main(argv=None) -> int:
         return subprocess.call(command, env=env)
     finally:
         if created and not ns.keep:  # only a root this launcher created is ever removed
+            guard.stop_tmux_servers_in(root)
             shutil.rmtree(root, ignore_errors=True)
 
 
