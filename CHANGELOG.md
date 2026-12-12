@@ -17,6 +17,10 @@
   classic socket) by a per-session file lock identified by tmux socket and session name, kept in a user-owned `0700`
   directory beside the tmux socket directory (never inside a data root). Waits are bounded and unsafe lock locations
   are refused. Processes started by an older version do not take these locks.
+- The lock location is judged by one resolver shared with `network-lab doctor` (resolved base directory, ancestors not
+  replaceable by others, operating-system links such as macOS `/tmp` accepted, lock file identity re-checked). Close and
+  read act on the verified tmux session id, so a replaced session is left alone. A new data root is claimed with
+  `mkdir` before the staging directory is renamed onto it, so nothing that exists is ever replaced.
 - `terminal monitor` completion reads the sessions of the current environment with one tmux query instead of several per
   session (about 2.4 s to about 6 ms with 100 sessions in an isolated benchmark).
 - Test runs are confined to an isolation root (`tests/isolation_guard.py`, `tests/isolated_run.py`).

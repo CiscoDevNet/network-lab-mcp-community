@@ -32,10 +32,16 @@ import isolation_guard
 # Python processes carry the guard too); a plain `pytest` creates its own.
 if not isolation_guard.install_from_environment():
     _own_root = isolation_guard.new_root()
+    # An operator who deliberately enables the real-lab tests keeps that switch (and then ssh/telnet are not
+    # refused); every other run has it scrubbed together with the other switches that reach real systems.
+    _real_lab_requested = os.environ.get("NETWORK_LAB_REAL_TESTS") == "1"
     os.environ.update(isolation_guard.environment(_own_root, dict(os.environ)))
     for _name in isolation_guard.SCRUBBED:
         if not _name.startswith("PIPX"):
             os.environ.pop(_name, None)
+    if _real_lab_requested:
+        os.environ["NETWORK_LAB_REAL_TESTS"] = "1"
+        os.environ[isolation_guard.REMOTE_ACCESS_ENV] = "allowed"
     os.environ["PYTHONPATH"] = os.pathsep.join(
         [str(Path(__file__).resolve().parent / "isolation_site")]
         + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else [])

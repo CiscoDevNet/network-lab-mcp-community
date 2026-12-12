@@ -516,8 +516,15 @@ require human confirmation.
   read. A package install keeps its data in `~/.network-lab/` (or `NETWORK_LAB_HOME`), which uninstalling does not
   remove.
 - Operations on a session hold an exclusive cross-process lock named by tmux socket and session name, in a user-owned
-  `0700` directory outside every data root; a lock location that is a symlink or accessible to others is refused and a
-  wait times out rather than proceeding. This coordinates Network Lab MCP processes only.
+  `0700` directory outside every data root. The tmux socket base is resolved first (one identity for `/tmp` and
+  `/private/tmp`), every directory on the resolved path must belong to root or the user and not be replaceable by
+  others, and a lock directory or file that is a symlink, foreign or accessible to others is refused; a wait times out
+  rather than proceeding. After the lock is held, close and read act on the verified tmux session id (send on the
+  verified pane id), so a session replaced in between is not the one acted on. This coordinates Network Lab MCP
+  processes only; a program that ignores the lock can still replace a session, and is then detected, not prevented.
+- A new package data root is claimed with `mkdir` and filled by renaming a finished staging directory onto the claim, so
+  an existing directory (even an empty one) is never replaced; an interrupted run leaves nothing, an empty directory
+  that later starts refuse, or a complete environment.
 - Separate installations use separate tmux sockets and an ownership tag on each session, so one refuses the other's
   sessions. This is an isolation aid, not an access control against another program running as the same user, and it
   does **not** prevent two installations from operating the same physical device at once.

@@ -51,15 +51,30 @@ A Source Checkout keeps `lab/` and `logs/` inside the checkout instead, exactly 
   server never initializes it. A checkout that already shows signs of use (existing `settings.yaml`, access-info,
   logs) is never re-initialized or overwritten.
 - **Package Installed / Explicit**: the first normal start (`network-lab` or `network-lab-mcp`) creates the data root
-  if, and only if, it does not exist. The directory is assembled in a staging directory and renamed in one step, so
-  an interrupted initialization leaves no half-written data root. A data root that exists but is incomplete or
-  unrecognized is **not** repaired automatically; the program stops and explains why.
+  if, and only if, nothing exists at that path. The environment is assembled completely in a private staging
+  directory beside it. It is then published by claiming the name with `mkdir` (which fails when anything is there:
+  a file, a link, an empty or a non-empty directory) and renaming the finished staging directory onto that claim.
+  `rename` alone would silently replace an existing *empty* directory, so it is never used on a name that was not just
+  claimed. A data root that exists but is incomplete, empty or unrecognized is **not** repaired or filled in
+  automatically; the program stops and explains why.
+- **Interrupted initialization** (the process is killed): before the data root is published nothing exists at its path
+  and a leftover `.<name>.init-*` staging directory is reported; it is never deleted or reused automatically, because
+  nothing proves it is ours. If the stop falls between claiming the name and the rename, an empty data root remains and
+  later starts refuse it ("exists but is empty") until you remove it. A stop after the rename leaves a complete
+  environment. A Source Checkout is initialized by creating `lab/settings.yaml` and then the manifest, each published
+  whole with a hard link that cannot replace an existing file; a stop in between leaves a usable existing environment.
+  Process crashes are covered by tests; power loss and operating-system crashes are not simulated.
+- This coordinates Network Lab MCP processes (they also serialize on the initialization lock). A program that ignores the
+  lock and creates the same path in the instant between the claim and the rename is outside what can be prevented; what
+  it put there is still never replaced (the rename fails and its content is left alone).
 - The initial settings select the `sample_lab` topology, the `getting_started` scenario and the
   `cisco_platform_guidance` reference. `active_access_info` is deliberately left unset: no device can be opened until
   you select an access-info definition.
 - `network-lab --help`, `network-lab --version` and `network-lab doctor` never initialize and never create anything.
 - Initialization takes a lock file named `.<data-root-name>.init.lock` in the **parent** of the data root (for the
-  default data root this is `~/.network-lab.init.lock`). It is empty and safe to delete when nothing is running.
+  default data root this is `~/.network-lab.init.lock`). It is empty and safe to delete when nothing is running. Because
+  it sits beside the data root, every spelling of the same path (a symlinked parent, for instance) uses the same lock
+  file.
 
 If the MCP server cannot initialize, it writes the reason to stderr and exits non-zero. Its stdout carries only MCP
 protocol messages.
@@ -81,7 +96,8 @@ is chosen only by the rules above.
 `network-lab doctor` reports PASS, WARN, FAIL, NOT_TESTED or NOT_APPLICABLE per check and exits 1 only if something
 FAILs. It checks Python, the package, the installation mode and context, initialization state, the active
 definitions, private file permissions (counts only, never names or contents), `tmux`/`ssh`/`telnet`, whether
-`network-lab` and `network-lab-mcp` on `PATH` belong to this installation, and the tmux socket (by `stat` only). It
+`network-lab` and `network-lab-mcp` on `PATH` belong to this installation, the tmux socket (by `stat` only) and the
+session lock directory (resolved path, state, owner, mode; created by nothing). It
 does not start the MCP server, so the MCP protocol is always reported NOT_TESTED, and it never connects to a device.
 
 ## Installing from a Source Checkout
@@ -190,10 +206,28 @@ Things to know:
 - **Where the locks live.** `<tmux socket base>/network-lab-locks-<uid>/` (the base is `TMUX_TMPDIR`, else `/tmp`), a
   directory owned by you with mode 0700, next to tmux's own `tmux-<uid>`. It is **not** inside any data root:
   using a Source Checkout never creates `~/.network-lab`, and initializing a package install never touches another
-  environment's locks. The directory and its empty `*.lock` files are never deleted by this program (deleting a file
-  another process holds open would let two processes lock different files). A file, symlink or directory that is not
-  what is expected (symlink, wrong owner, group/other-accessible) is refused. The operating system releases a lock when
-  its process ends, including after a crash. Removing the directory while nothing runs is safe.
+  environment's locks. The base directory is resolved first, so every spelling of it (`/tmp` and `/private/tmp`,
+  `/var` and `/private/var` on macOS, a symlink, a trailing `..`) leads to the same lock identity. The operating
+  system's own links are accepted because they are judged by where they lead: every directory on the resolved path
+  must belong to root or to you and must not be writable by group or others (a sticky directory such as `/tmp` is
+  fine). A base that another user could swap out, a lock directory that is a symlink, owned by someone else or
+  accessible to others, and a lock file that is a symlink, has extra links or belongs to someone else are refused with
+  a message; nothing is used. The directory and its empty `*.lock` files are never deleted by this program (deleting a
+  file another process holds open would let two processes lock different files). If something else removes or replaces
+  a lock file between a process opening and locking it, the process notices and locks the file that is there now; a
+  removal while another process already holds the lock cannot be detected, which is why the directory is private. The
+  operating system releases a lock when its process ends, including after a crash. Removing the directory while nothing
+  runs is safe, and a temporary-file cleaner that empties `/tmp` only does so safely while no operation is running.
+- **Which session an operation acts on.** After the lock is held and ownership has been confirmed, close and read act on
+  the tmux session *id* that was verified (and send on the verified pane id). A session that another program kills and
+  recreates under the same name in between is therefore never the one acted on: the operation stops with an error and
+  the replacement is left alone. A session that is still being created (named but not yet tagged with its owner) is
+  refused by everyone else and is not listed. Nothing prevents a program that ignores the lock from replacing a session;
+  the guarantee is that this program does not act on the wrong one when it can see the difference.
+- **Doctor.** `network-lab doctor` reports the resolved lock directory, whether it exists (not existing yet is normal),
+  its owner and mode, and whether it is safe to use, using the same resolver and rules as the locking code. It creates
+  nothing. It is a static check: it cannot promise that a later lock acquisition succeeds (another process may hold the
+  lock, or the directory may change afterwards).
 - **Limits.** This coordinates Network Lab MCP processes with each other. It does not stop an unrelated program of the
   same account from running tmux commands directly, it is not a multi-tenant security boundary, and processes started
   by an older version of this software do not take these locks. Restart the CLI and your MCP client after an upgrade.

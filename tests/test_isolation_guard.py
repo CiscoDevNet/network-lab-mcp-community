@@ -158,3 +158,22 @@ def test_launcher_discards_the_inherited_pythonpath_and_real_test_switches():
         capture_output=True, text=True, env={**os.environ, "PYTHONPATH": "/inherited/dir"}, timeout=60,
     )
     assert proc.stdout.strip() == "['/explicit/dir']", proc
+
+
+def test_a_deliberate_real_lab_run_keeps_its_switch_and_may_start_remote_tools_but_not_other_sockets():
+    code = (
+        "import os,subprocess\n"
+        "print(os.environ.get('NETWORK_LAB_REAL_TESTS'))\n"
+        "print(subprocess.run(['ssh','-V'],capture_output=True,text=True).returncode)\n"
+        "try:\n subprocess.run(['tmux','-S','/tmp/outside-probe','-V']);print('NOT-REFUSED')\n"
+        "except Exception as e:\n print(type(e).__name__)\n"
+    )
+    root = guard.new_root()
+    try:
+        env = {**guard.environment(root), "NETWORK_LAB_REAL_TESTS": "1", guard.REMOTE_ACCESS_ENV: "allowed",
+               "PYTHONPATH": str(Path(__file__).resolve().parent / "isolation_site")}
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=60)
+    finally:
+        import shutil
+        shutil.rmtree(root, ignore_errors=True)
+    assert out.stdout.split() == ["1", "0", "IsolationViolation"], out

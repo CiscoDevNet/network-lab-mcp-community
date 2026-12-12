@@ -24,6 +24,9 @@ from pathlib import Path
 from typing import Optional
 
 ROOT_ENV = "NETWORK_LAB_TEST_ISOLATION_ROOT"
+# Set only by a plain `pytest` run whose operator deliberately switched on the real-lab tests
+# (NETWORK_LAB_REAL_TESTS=1): those tests must be able to start ssh/telnet. The launcher never sets it.
+REMOTE_ACCESS_ENV = "NETWORK_LAB_TEST_REMOTE_ACCESS"
 
 # Variables that select (or leak) a real user installation or tmux server.
 SCRUBBED = (
@@ -134,7 +137,7 @@ def check_remote_access_program(program: str, root: Path) -> None:
     """Raise IsolationViolation when `program` (as named, or as found on PATH) is a
     remote-access tool that does not live inside `root`."""
     name = os.path.basename(program)
-    if name not in REMOTE_ACCESS_PROGRAMS:
+    if name not in REMOTE_ACCESS_PROGRAMS or os.environ.get(REMOTE_ACCESS_ENV) == "allowed":
         return
     if os.path.dirname(program):
         resolved = os.path.realpath(program)
@@ -163,7 +166,10 @@ def install(root: Path) -> None:
     home = os.environ.get("HOME", "")
     if not home or not _inside(home, root) or Path(os.path.realpath(home)) == real_home():
         raise IsolationViolation("HOME is not inside the isolation root")
+    remote_allowed = os.environ.get(REMOTE_ACCESS_ENV) == "allowed"
     for key in SCRUBBED:
+        if key == "NETWORK_LAB_REAL_TESTS" and remote_allowed:
+            continue
         if os.environ.get(key) and not (key.startswith("PIPX") and _inside(os.environ[key], root)):
             raise IsolationViolation(f"{key} is set in a test environment")
     _original_init = subprocess.Popen.__init__
