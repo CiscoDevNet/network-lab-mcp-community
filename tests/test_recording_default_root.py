@@ -121,14 +121,18 @@ def test_overbroad_default_roots_are_refused_with_reasons(tmp_path, monkeypatch)
     assert _problem("/usr/local") == "system_area" or not os.path.isdir("/usr/local")
     assert _problem(tmp_path) is None  # an isolated test workspace is fine
     # HOME env pointing elsewhere: both homes are refused, and a missing/odd HOME does not unlock the OS one
+    # (the OS home comes from the account database, not from this run's isolated HOME)
+    import pwd
+
+    os_home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
     other = tmp_path / "fakehome"
     other.mkdir()
     monkeypatch.setenv("HOME", str(other))
-    assert _problem(other) == "home_directory" and _problem(home) == "home_directory"
+    assert _problem(other) == "home_directory" and _problem(os_home) == "home_directory"
     monkeypatch.setenv("HOME", "/nonexistent-home")
-    assert _problem(home) == "home_directory"
+    assert _problem(os_home) == "home_directory"
     monkeypatch.delenv("HOME")
-    assert _problem(home) == "home_directory"
+    assert _problem(os_home) == "home_directory"
 
 
 def test_home_alias_by_symlink_is_still_the_home(tmp_path):
