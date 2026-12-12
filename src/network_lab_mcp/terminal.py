@@ -496,17 +496,43 @@ def tag_session_owner(session_name: str) -> None:
     _forget_ownership(session_name)
 
 
-def _session_verdict(session_name: str) -> str:
-    """own | foreign | unverified | missing for the named session."""
+def _session_identity(session_name: str) -> tuple[str, Optional[str]]:
+    """(own | foreign | unverified | missing, tmux session id) for the named
+    session. The session id (``$N``) is unique for the life of the tmux server:
+    a session that is killed and recreated under the same name gets a new id."""
     if _run_unguarded(["has-session", "-t", session_name], check=False).returncode != 0:
-        return "missing"
+        return "missing", None
     # (display-message alone cannot tell a missing session apart: tmux answers
     # an unknown target with an empty success.)
-    result = _run_unguarded(["display-message", "-p", "-t", session_name, _OWNER_FORMAT], check=False)
+    result = _run_unguarded(["display-message", "-p", "-t", session_name, "#{session_id}|" + _OWNER_FORMAT], check=False)
     if result.returncode != 0:
-        return "missing"
-    created, _, tag = result.stdout.rstrip("\n").partition("|")
-    return _ownership(session_name, created, tag)
+        return "missing", None
+    session_id, _, rest = result.stdout.rstrip("\n").partition("|")
+    created, _, tag = rest.partition("|")
+    if not session_id.startswith("$"):
+        return "missing", None
+    return _ownership(session_name, created, tag), session_id
+
+
+def _session_verdict(session_name: str) -> str:
+    """own | foreign | unverified | missing for the named session."""
+    return _session_identity(session_name)[0]
+
+
+def _verified_session_id(session_name: str) -> Optional[str]:
+    """The id of the session `session_name` if it exists and is owned by this
+    context; None if it does not exist; TerminalError if it belongs to someone
+    else. Operations that act on the session address it by this id, so a session
+    that was replaced after the check is never the one acted on (the id of the
+    verified session no longer exists and the command fails)."""
+    if session_name == BOOTSTRAP_SESSION or not session_name.startswith(_SESSION_NAME_PREFIX):
+        return session_name if _run_unguarded(["has-session", "-t", session_name], check=False).returncode == 0 else None
+    verdict, session_id = _session_identity(session_name)
+    if verdict == "missing":
+        return None
+    if verdict != "own" or session_id is None:
+        raise _refusal(session_name, verdict)
+    return session_id
 
 
 def _session_exists(session_name: str) -> bool:
@@ -947,7 +973,8 @@ def _send_enter(session_name: str, *, pinned_pane: str | None = None) -> None:
 
 
 def _capture_pane(session_name: str, lines: int) -> str:
-    if not _session_exists(session_name):
+    session_id = _verified_session_id(session_name)
+    if session_id is None:
         raise TerminalError(f"Session '{session_name}' does not exist.")
     # Capture the whole available buffer (history + current screen) and slice
     # in Python. tmux's negative -S offsets are relative to history, which is
@@ -955,7 +982,7 @@ def _capture_pane(session_name: str, lines: int) -> str:
     # itself for "the last N lines" via -S/-E is unreliable while a pane is
     # still filling its first screen. capture-pane is cheap even over the
     # full history, so this stays simple and correct in both cases.
-    result = _run(["capture-pane", "-t", session_name, "-p", "-S", "-"])
+    result = _run(["capture-pane", "-t", session_id, "-p", "-S", "-"])
     text = result.stdout.rstrip("\n")
     if not text:
         return ""
@@ -998,9 +1025,15 @@ def _list_sessions(prefix: str) -> list[str]:
 
 def _close_session(session_name: str) -> bool:
     """Close a managed session. Returns True if it existed and was closed."""
-    if not _session_exists(session_name):
+    session_id = _verified_session_id(session_name)
+    if session_id is None:
         return False
-    _run(["kill-session", "-t", session_name])
+    result = _run_unguarded(["kill-session", "-t", session_id], check=False)
+    _forget_ownership(session_name)
+    if result.returncode != 0:
+        if _run_unguarded(["has-session", "-t", session_id], check=False).returncode != 0:
+            return False  # the verified session is already gone; whatever now has its name was not touched
+        raise TerminalError(f"tmux command failed: kill-session: {result.stderr.strip()}")
     return True
 
 
