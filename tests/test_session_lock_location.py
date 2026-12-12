@@ -248,3 +248,13 @@ def test_many_processes_taking_the_first_lock_of_a_new_directory_all_succeed(bas
         ]
         results = [p.communicate(timeout=60) for p in procs]
         assert all(out.strip() == "ok" for out, _ in results), results
+
+
+def test_the_whole_doctor_run_changes_nothing_on_disk_and_reports_the_lock_directory(base, capsys):
+    home = Path(os.environ["HOME"])
+    before = (tree(home), tree(base.parent))
+    checks = diagnostics.run_checks()
+    assert (tree(home), tree(base.parent)) == before
+    assert any(c.name == "Session lock directory" for c in checks)
+    assert not (home / ".network-lab").exists()
+    assert not os.path.exists(session_locks.lock_directory())
