@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import pwd
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -29,7 +30,22 @@ SCRUBBED = (
     "TMUX", "TMUX_PANE", "NETWORK_LAB_HOME", "PIPX_HOME", "PIPX_BIN_DIR", "PIPX_SHARED_LIBS",
     "PIPX_DEFAULT_PYTHON", "VIRTUAL_ENV", "PYTHONHOME", "SSH_AUTH_SOCK", "SSH_AGENT_PID",
     "NETWORK_LAB_RECORDING_ROOTS", "NETWORK_LAB_RECORDING_STARTUP",
+    # Tests that would reach real devices or real tools, and ways of redirecting ssh.
+    "NETWORK_LAB_REAL_TESTS", "NETWORK_LAB_STRESS", "NLM_STRESS_SCALE",
+    "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "GIT_SSH", "GIT_SSH_COMMAND",
 )
+# PYTHONPATH is replaced, not merely removed: the launcher sets it to the directory
+# that carries the guard into Python children (plus the paths it is told to add).
+REPLACED = ("PYTHONPATH",)
+
+# Programs that can reach another machine or use credentials. A test may run one only
+# when it is a wrapper that lives inside the isolation root (the SSH test harness
+# creates such wrappers, which force an isolated configuration); a system copy is
+# never started directly, whatever the path that names it.
+REMOTE_ACCESS_PROGRAMS = frozenset({
+    "ssh", "sshd", "scp", "sftp", "ssh-agent", "ssh-add", "ssh-keyscan", "ssh-copy-id", "telnet", "ftp",
+    "ping", "ping6", "nc", "ncat", "netcat", "traceroute", "mosh", "curl", "wget",
+})
 
 
 class IsolationViolation(RuntimeError):
@@ -48,7 +64,7 @@ def new_root() -> Path:
 def environment(root: Path, base: Optional[dict] = None) -> dict:
     """A clean environment confined to `root` (creates the directories)."""
     root = Path(root).resolve()
-    env = {k: v for k, v in (os.environ if base is None else base).items() if k not in SCRUBBED}
+    env = {k: v for k, v in (os.environ if base is None else base).items() if k not in SCRUBBED and k not in REPLACED}
     layout = {
         "HOME": "home", "XDG_CONFIG_HOME": "home/.config", "XDG_DATA_HOME": "home/.local/share",
         "XDG_STATE_HOME": "home/.local/state", "XDG_CACHE_HOME": "home/.cache",
@@ -114,8 +130,26 @@ def check_tmux_command(argv: list, env: Optional[dict], root: Path) -> None:
     del named  # a socket name is fine once its directory is isolated
 
 
+def check_remote_access_program(program: str, root: Path) -> None:
+    """Raise IsolationViolation when `program` (as named, or as found on PATH) is a
+    remote-access tool that does not live inside `root`."""
+    name = os.path.basename(program)
+    if name not in REMOTE_ACCESS_PROGRAMS:
+        return
+    if os.path.dirname(program):
+        resolved = os.path.realpath(program)
+    else:
+        found = shutil.which(program)
+        resolved = os.path.realpath(found) if found else ""
+    if not resolved or not _inside(resolved, root):
+        raise IsolationViolation(
+            f"'{name}' would run from outside the isolation root ({program}); only a wrapper created inside the root may"
+        )
+
+
 _installed: Optional[Path] = None
 _original_init = None
+_original_exec: dict = {}
 
 
 def install(root: Path) -> None:
@@ -138,16 +172,39 @@ def install(root: Path) -> None:
         argv = [args] if isinstance(args, (str, bytes, os.PathLike)) else list(args)
         if argv and os.path.basename(os.fsdecode(argv[0])) == "tmux":
             check_tmux_command([os.fsdecode(x) for x in argv], kw.get("env"), root)
+        if argv and not kw.get("shell"):
+            check_remote_access_program(os.fsdecode(argv[0]), root)
         return _original_init(self, args, *a, **kw)
 
     subprocess.Popen.__init__ = guarded
+    for name in ("execv", "execve", "execvp", "execvpe"):
+        _original_exec[name] = getattr(os, name)
+        setattr(os, name, _guard_exec(name, root))
+    for name in ("posix_spawn", "posix_spawnp"):
+        if hasattr(os, name):
+            _original_exec[name] = getattr(os, name)
+            setattr(os, name, _guard_exec(name, root))
     _installed = root
+
+
+def _guard_exec(name: str, root: Path):
+    real = _original_exec[name]
+
+    def guarded(path, *a, **kw):
+        check_remote_access_program(os.fsdecode(path), root)
+        return real(path, *a, **kw)
+
+    guarded.__name__ = name
+    return guarded
 
 
 def uninstall_for_testing() -> None:
     global _installed, _original_init
     if _original_init is not None:
         subprocess.Popen.__init__ = _original_init
+    for name, real in _original_exec.items():
+        setattr(os, name, real)
+    _original_exec.clear()
     _installed = None
     _original_init = None
 

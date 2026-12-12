@@ -29,6 +29,11 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root")
     parser.add_argument("--keep", action="store_true")
+    parser.add_argument(
+        "--pythonpath", action="append", default=[],
+        help="a directory to put on PYTHONPATH after the guard's own (any inherited PYTHONPATH is discarded)",
+    )
+    parser.add_argument("--no-bytecode", action="store_true", help="do not write .pyc files (keeps a checkout under test untouched)")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     ns = parser.parse_args(argv)
     command = ns.command[1:] if ns.command[:1] == ["--"] else ns.command
@@ -38,7 +43,9 @@ def main(argv=None) -> int:
     root = guard.new_root() if created else Path(ns.root).resolve()
     root.mkdir(parents=True, exist_ok=True)
     env = guard.environment(root)
-    env["PYTHONPATH"] = os.pathsep.join([str(HERE / "isolation_site")] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
+    env["PYTHONPATH"] = os.pathsep.join([str(HERE / "isolation_site"), *ns.pythonpath])
+    if ns.no_bytecode:
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
     try:
         return subprocess.call(command, env=env)
     finally:

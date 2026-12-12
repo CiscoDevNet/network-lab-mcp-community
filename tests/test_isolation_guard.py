@@ -114,3 +114,47 @@ def test_install_refuses_a_home_outside_the_root(tmp_path, monkeypatch):
     ) % (str(Path(__file__).resolve().parent), str(other))
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={"PATH": os.environ["PATH"], "HOME": str(guard.real_home())})
     assert out.stdout.strip() == "REFUSED", out
+
+
+def test_remote_access_programs_outside_the_root_are_refused_however_they_are_started():
+    code = (
+        "import os,subprocess\n"
+        "for argv in (['ssh','-V'],['/usr/bin/ssh','-V'],['/usr/bin/telnet'],['scp','x','y'],['sshd','-t'],['ping','-c1','192.0.2.1']):\n"
+        " try:\n  subprocess.run(argv);print('NOT-REFUSED')\n"
+        " except Exception as e:\n  print(type(e).__name__)\n"
+        "for call in (lambda: os.execv('/usr/bin/ssh',['ssh','-V']), lambda: os.execvp('ssh',['ssh','-V']),"
+        " lambda: os.posix_spawn('/usr/bin/ssh',['ssh','-V'],{})):\n"
+        " try:\n  call();print('NOT-REFUSED')\n"
+        " except Exception as e:\n  print(type(e).__name__)\n"
+    )
+    out = isolated(code)
+    assert out.stdout.split() == ["IsolationViolation"] * 9, out
+
+
+def test_a_wrapper_inside_the_root_may_run_but_a_link_to_the_system_tool_may_not():
+    code = (
+        "import os,subprocess\nroot=os.environ['NETWORK_LAB_TEST_ISOLATION_ROOT']\n"
+        "w=root+'/ssh'\nopen(w,'w').write('#!/bin/sh\\necho wrapper-ran\\n');os.chmod(w,0o700)\n"
+        "print(subprocess.run([w],capture_output=True,text=True).stdout.strip())\n"
+        "os.symlink('/usr/bin/ssh',root+'/ssh-link-name')\nos.rename(root+'/ssh-link-name',root+'/bin/ssh') if os.path.isdir(root+'/bin') else None\n"
+        "link=root+'/bin/ssh'\n"
+        "try:\n subprocess.run([link,'-V']);print('NOT-REFUSED')\n"
+        "except Exception as e:\n print(type(e).__name__)\n"
+    )
+    out = isolated(code)
+    assert out.stdout.split() == ["wrapper-ran", "IsolationViolation"], out
+
+
+def test_launcher_discards_the_inherited_pythonpath_and_real_test_switches():
+    out = isolated(
+        "import os;print(os.environ['PYTHONPATH'].count(os.pathsep),sorted(k for k in ('NETWORK_LAB_REAL_TESTS','SSH_ASKPASS','GIT_SSH_COMMAND') if k in os.environ))",
+        "NETWORK_LAB_REAL_TESTS=1", "SSH_ASKPASS=/x", "GIT_SSH_COMMAND=ssh",
+    )
+    assert out.stdout.strip() == "0 []", out
+    # (the test's own PYTHONPATH is removed by isolated(); an explicit one given to the launcher is kept after the guard's)
+    code = "import os;print(os.environ['PYTHONPATH'].split(os.pathsep)[1:])"
+    proc = subprocess.run(
+        [sys.executable, RUN, "--pythonpath", "/explicit/dir", "--", sys.executable, "-c", code],
+        capture_output=True, text=True, env={**os.environ, "PYTHONPATH": "/inherited/dir"}, timeout=60,
+    )
+    assert proc.stdout.strip() == "['/explicit/dir']", proc
