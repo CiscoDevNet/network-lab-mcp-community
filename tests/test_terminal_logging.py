@@ -116,6 +116,15 @@ def test_logging_attached_before_earliest_immediate_output(isolated_logs, monkey
     )
     # The transport ends at once, so the open itself reports "connection
     # ended" -- but the banner must still have been logged.
+    #
+    # Real authentication (stubbed out for this file) is what keeps the open
+    # call waiting until the pane's death is visible; without it the call's
+    # one exit check races tmux noticing that `echo` has finished. Stand in
+    # for that wait deterministically: block until tmux reports the pane dead.
+    def wait_until_the_pane_is_dead(device_name, device_config, session_name, **kwargs):
+        assert _wait_until(lambda: terminal._pane_state(session_name) == "exited", timeout=10)
+
+    monkeypatch.setattr(terminal, "_authenticate_managed_session", wait_until_the_pane_is_dead)
     with pytest.raises(terminal.TerminalError, match="connection ended"):
         terminal.open_device_terminal("R9", {"transport": "ssh", "address": "192.0.2.1"})
 
