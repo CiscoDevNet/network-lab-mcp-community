@@ -258,6 +258,24 @@ def _check_runtime(context: Optional[execution_context.ExecutionContext]) -> lis
     ]
 
 
+def _check_session_lock_directory() -> list[Check]:
+    """Static, read-only view of the directory that holds the cross-process
+    session locks. It uses the same resolver and safety judgement as lock
+    acquisition, creates nothing, and cannot promise that a later acquisition
+    succeeds (another process may hold a lock, or the directory may change)."""
+    from network_lab_mcp import session_locks
+
+    location = session_locks.inspect_lock_location()
+    where = f"{location.path} (tmux socket base {location.base})"
+    if location.state == "ok":
+        return [Check(PASS, "Session lock directory", f"{where}: exists, owner this user, mode {location.mode:04o}; safe to use (static check)")]
+    if location.state == "absent":
+        return [Check(PASS, "Session lock directory", f"{where}: not created yet, which is normal; it is created with mode 0700 on first terminal use (static check)")]
+    if location.state == "unsafe":
+        return [Check(FAIL, "Session lock directory", f"{where}: {location.detail}; terminal operations will refuse to run until this is fixed. Nothing was changed")]
+    return [Check(NOT_TESTED, "Session lock directory", f"{where}: could not be diagnosed ({location.detail})")]
+
+
 def run_checks() -> list[Check]:
     checks: list[Check] = []
     checks += _check_python()
@@ -273,6 +291,7 @@ def run_checks() -> list[Check]:
     checks += _check_system_commands()
     checks += _check_entry_points()
     checks += _check_runtime(context)
+    checks += _check_session_lock_directory()
     checks.append(
         Check(
             NOT_TESTED,
