@@ -510,6 +510,14 @@ require human confirmation.
   untrusted users or environments. It uses stdio and a dedicated local tmux
   server.
 - Keep Python dependencies, OpenSSH, and tmux up to date.
+- Installation modes (see [docs/installation.md](docs/installation.md)): access-info created by this program is
+  `0600` in `0700` directories, and a CLI commit tightens an existing access-info file. Existing files are never
+  changed implicitly; `network-lab doctor` warns (count only) about an edited access-info file that other users can
+  read. A package install keeps its data in `~/.network-lab/` (or `NETWORK_LAB_HOME`), which uninstalling does not
+  remove.
+- Separate installations use separate tmux sockets and an ownership tag on each session, so one refuses the other's
+  sessions. This is an isolation aid, not an access control against another program running as the same user, and it
+  does **not** prevent two installations from operating the same physical device at once.
 
 ## 17. Reporting a vulnerability
 

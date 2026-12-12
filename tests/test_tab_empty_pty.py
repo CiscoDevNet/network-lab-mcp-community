@@ -32,7 +32,7 @@ SRC = str(Path(__file__).resolve().parent.parent / "src")
 DRIVER = (
     "import sys, pathlib\n"
     "from network_lab_mcp import lab\n"
-    "root = pathlib.Path(sys.argv[1])\n"
+    "root = pathlib.Path(sys.argv.pop(1))\n"
     "lab.find_lab_root = lambda: root\n"
     "from network_lab_mcp.cli import main\n"
     "main.main()\n"
@@ -69,6 +69,7 @@ class _Cli:
         env = {
             "PATH": os.environ.get("PATH", ""), "TERM": "xterm", "HOME": str(tmp),
             "INPUTRC": "/dev/null", "PYTHONPATH": SRC, "PYTHONDONTWRITEBYTECODE": "1",
+            "TMUX_TMPDIR": str(tmp),  # never reach the real tmux server
         }
         self.pid, self.fd = pty.fork()
         if self.pid == 0:  # pragma: no cover - child

@@ -74,6 +74,11 @@ call, with no server restart.
 
 ## Configuration model
 
+> **Installation modes.** The paths `lab/` and `logs/` below describe a Source Checkout. A package install keeps
+> `lab/` and `state/` in a data root (`~/.network-lab/` or `NETWORK_LAB_HOME`); the same content, the same committed-only
+> MCP boundary. Each process resolves one execution context and never falls back. See
+> [installation.md](installation.md).
+
 Five kinds of lab data are deliberately kept separate (see README.md's
 [How it works](../README.md#how-it-works) for the reader-facing summary):
 

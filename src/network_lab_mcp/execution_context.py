@@ -155,6 +155,17 @@ def _file_url_to_path(url: str) -> Optional[Path]:
     return Path(path)
 
 
+def _metadata_lives_inside(distribution: Any, root: Path) -> bool:
+    location = getattr(distribution, "_path", None)
+    if location is None:
+        return False
+    try:
+        Path(str(location)).resolve().relative_to(root.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def detect_installation(
     package_dir: Optional[Path] = None,
     distribution: Any = None,
@@ -187,6 +198,12 @@ def detect_installation(
     except OSError:
         raw = None
     if raw is None:
+        root = _checkout_root_for(package_dir)
+        if root is not None and _metadata_lives_inside(distribution, root):
+            # The only record found is the build metadata (*.egg-info) that
+            # sits inside the source tree being run, which carries no
+            # installation record. Same as running the tree directly.
+            return Installation(MODE_SOURCE_CHECKOUT, METADATA_MISSING_CHECKOUT_LAYOUT, package_dir, root)
         return Installation(MODE_PACKAGE_INSTALLED, METADATA_NOT_EDITABLE, package_dir, None)
 
     try:

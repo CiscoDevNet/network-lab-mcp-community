@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Added
+- **Package installation alongside the Source Checkout.** Two installation modes (Source Checkout, Package Installed)
+  with a single execution context resolved per process: `NETWORK_LAB_HOME`, then a verified editable checkout, then
+  `~/.network-lab/`. Ambiguous or invalid input stops with an error; there is no fallback. See
+  [docs/installation.md](docs/installation.md).
+- `network-lab` console command (`--help`, `--version`, `doctor`) and `network-lab doctor`, a read-only diagnosis.
+- Safe initialization: a package install creates its data root on first normal start only when it does not exist; a
+  Source Checkout is initialized only by `./install.sh`. Help, version and doctor never create anything.
+- `install.sh` for a Source Checkout (own `.venv`, no `sudo`, no overwriting of other installations' commands).
+- Per-context tmux sockets and a session ownership tag; an installation refuses sessions owned by another. The Source
+  Checkout keeps the socket name `network-lab-mcp`. Cross-installation exclusion of a physical device is not provided.
+- New access-info files are created `0600` (directories `0700`); a CLI commit tightens an existing access-info file.
+- Packaged public defaults and a wheel/sdist that exclude `lab/`, `logs/`, tests and private data.
+
 ### Changed
 - **Terminal Recording works without configuration.** When `NETWORK_LAB_RECORDING_ROOTS` is unset, the working
   directory the MCP server inherited at startup is the allowed save location, if it is safe (not a home directory,

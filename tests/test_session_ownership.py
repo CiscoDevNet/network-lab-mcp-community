@@ -103,10 +103,10 @@ def test_untagged_session_without_proof_is_refused_and_not_modified():
 
 def test_untagged_session_is_accepted_when_this_checkouts_transcript_proves_it(tmp_path, monkeypatch):
     monkeypatch.setattr(terminal, "LOGS_ROOT", tmp_path / "terminal")
-    name = terminal.derive_production_session_name("LEGACY1")
+    name = terminal.derive_production_session_name("UNTAGGED1")
     _raw_untagged(name)
     created = int(terminal._run_unguarded(["display-message", "-p", "-t", name, "#{session_created}"]).stdout.strip())
-    log_dir = tmp_path / "terminal" / "LEGACY1"
+    log_dir = tmp_path / "terminal" / "UNTAGGED1"
     log_dir.mkdir(parents=True)
     (log_dir / (datetime.fromtimestamp(created).strftime(terminal._SESSION_START_FORMAT) + ".log")).write_text("x")
     assert terminal._session_exists(name) is True
@@ -116,9 +116,9 @@ def test_untagged_session_is_accepted_when_this_checkouts_transcript_proves_it(t
 
 def test_unrelated_transcript_does_not_prove_ownership(tmp_path, monkeypatch):
     monkeypatch.setattr(terminal, "LOGS_ROOT", tmp_path / "terminal")
-    name = terminal.derive_production_session_name("LEGACY2")
+    name = terminal.derive_production_session_name("UNTAGGED2")
     _raw_untagged(name)
-    log_dir = tmp_path / "terminal" / "LEGACY2"
+    log_dir = tmp_path / "terminal" / "UNTAGGED2"
     log_dir.mkdir(parents=True)
     (log_dir / "20200101T000000.log").write_text("x")
     with pytest.raises(terminal.TerminalError):
@@ -127,10 +127,10 @@ def test_unrelated_transcript_does_not_prove_ownership(tmp_path, monkeypatch):
 
 def test_untagged_sessions_are_never_accepted_outside_a_source_checkout(tmp_path, monkeypatch):
     monkeypatch.setattr(terminal, "LOGS_ROOT", tmp_path / "terminal")
-    name = terminal.derive_production_session_name("LEGACY3")
+    name = terminal.derive_production_session_name("UNTAGGED3")
     _raw_untagged(name)
     created = int(terminal._run_unguarded(["display-message", "-p", "-t", name, "#{session_created}"]).stdout.strip())
-    log_dir = tmp_path / "terminal" / "LEGACY3"
+    log_dir = tmp_path / "terminal" / "UNTAGGED3"
     log_dir.mkdir(parents=True)
     (log_dir / (datetime.fromtimestamp(created).strftime(terminal._SESSION_START_FORMAT) + ".log")).write_text("x")
     real = ec.current_context()

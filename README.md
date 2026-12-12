@@ -128,7 +128,12 @@ Choose your platform:
 - [Register with Claude Code or Codex](#register-the-mcp-server)
 - [First connection and troubleshooting](#first-use-and-troubleshooting)
 
-Network Lab MCP currently uses a **local editable installation**. Keep the repository checkout: its local `lab/` directory is part of the operational model. A non-editable wheel/package-index install is not the supported deployment model.
+Network Lab MCP has two installation modes, described in [docs/installation.md](docs/installation.md):
+
+- **Source Checkout** (the path the step-by-step guides below follow): a clone of this repository installed with `./install.sh`, which creates the checkout's own `.venv`, an editable installation, and the `network-lab` and `network-lab-mcp` commands. Its `lab/` and `logs/` directories stay inside the checkout.
+- **Package Installed**: a wheel built from this repository, installed with `pipx` or `pip`. Its data lives in `~/.network-lab/` (or in `NETWORK_LAB_HOME`) and is created automatically on first start. The project is not published to a package index; build the wheel yourself.
+
+`network-lab doctor` is a read-only check of whichever installation you use. If you set `NETWORK_LAB_HOME`, set the same value in the `env` of your MCP client configuration. Separate installations isolate their terminal sessions but do **not** prevent two of them from driving the same physical device at once. Linux, WSL2 and Raspberry Pi are not verified for the package install.
 
 ### macOS installation
 
@@ -808,6 +813,7 @@ Avoid `--showlocals` when tests could access real credentials.
 
 ## Documentation
 
+- [Installation, data management and lifecycle](docs/installation.md)
 - [Architecture and configuration model](docs/architecture.md)
 - [Connection architecture: OpenSSH, tmux, and Telnet](docs/connection_architecture.md)
 - [MCP tool contract](docs/mcp_tools.md)

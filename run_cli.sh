@@ -9,9 +9,9 @@
 # candidate -> commit model. It does not speak the MCP stdio protocol and is
 # not registered with Claude Code -- see README.md and docs/cli_reference.md.
 #
-# Requires the same local editable installation as network-lab-mcp itself
-# (`pip install -e .` in an activated environment); there is no separate
-# console script for this CLI, so it is launched as a module.
+# Equivalent to the `network-lab` command installed by ./install.sh or by a
+# package install; kept for existing habits. It needs the package importable by
+# python3 (for example from an activated .venv).
 set -euo pipefail
 
 exec python3 -m network_lab_mcp.cli.main "$@"

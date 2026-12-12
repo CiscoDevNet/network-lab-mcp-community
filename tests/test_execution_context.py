@@ -223,6 +223,26 @@ def test_non_editable_install_inside_a_checkout_directory_is_not_switched(tmp_pa
     assert context.data_root == (home / ".network-lab").resolve()
 
 
+def test_build_metadata_inside_the_source_tree_is_not_an_installation_record(tmp_path):
+    """A *.egg-info inside the tree being run (e.g. PYTHONPATH=src) has no
+    direct_url.json; it must not turn the checkout into a package install."""
+    package = make_checkout(tmp_path / "repo")
+    egg = tmp_path / "repo" / "src" / "network_lab_mcp.egg-info"
+    egg.mkdir()
+
+    class InTree(FakeDistribution):
+        _path = egg
+
+    assert ec.detect_installation(package, InTree(None)).mode == ec.MODE_SOURCE_CHECKOUT
+    elsewhere = tmp_path / "venv" / "site-packages" / "network_lab_mcp-0.0.dist-info"
+    elsewhere.mkdir(parents=True)
+
+    class Installed(FakeDistribution):
+        _path = elsewhere
+
+    assert ec.detect_installation(package, Installed(None)).mode == ec.MODE_PACKAGE_INSTALLED
+
+
 def test_current_context_of_this_test_run_is_the_checkout():
     context = ec.current_context()
     assert context.layout == ec.LAYOUT_SOURCE_CHECKOUT

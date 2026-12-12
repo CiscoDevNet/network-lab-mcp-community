@@ -3,7 +3,9 @@
 For a shorter, CLI-native summary of this same integration (from the
 operator's side), run `help claude` in `./run_cli.sh`.
 
-Network Lab MCP exposes exactly seven tools over stdio. All lab-data tools
+Network Lab MCP exposes exactly seven tools over stdio, in every installation mode. Where `lab/` is read from depends
+on the installation (Source Checkout, `NETWORK_LAB_HOME`, or `~/.network-lab/`); if you use `NETWORK_LAB_HOME`, set the
+same value in the MCP client's `env`. See [installation.md](installation.md). All lab-data tools
 reload their inputs from disk on every call (see
 [architecture.md](architecture.md#lab-yaml-reload-policy)). Tool results are
 returned as structured JSON.

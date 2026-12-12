@@ -35,8 +35,8 @@ def env(tmp_path, monkeypatch):
     terminal._run = real_run
     terminal.TMUX_SOCKET_NAME = real_socket
     rs.cleanup_sessions()
-    for name in terminal._list_sessions("keepalive-"):
-        terminal._run(["kill-session", "-t", name], check=False)
+    # (a raw helper session carries no ownership tag, so list-by-ownership would skip it)
+    terminal._run_unguarded(["kill-session", "-t", "keepalive-x"], check=False)
 
 
 def rec(device, **kw):

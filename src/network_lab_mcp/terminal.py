@@ -416,7 +416,7 @@ def _server_has_any_session() -> bool:
 _OPT_OWNER = "@nlm_context"
 # ("|" rather than a tab: tmux rewrites control characters in a non-UTF-8 locale.)
 _OWNER_FORMAT = "#{session_created}|#{" + _OPT_OWNER + "}"
-_LEGACY_LOG_START_TOLERANCE_SECONDS = 3
+_UNTAGGED_LOG_START_TOLERANCE_SECONDS = 3
 
 
 def _own_context_id() -> str:
@@ -454,7 +454,7 @@ def _untagged_session_is_ours(session_name: str, created_epoch: int) -> bool:
             started = time.mktime(datetime.strptime(match.group(1), _SESSION_START_FORMAT).timetuple())
         except (ValueError, OverflowError):
             continue
-        if abs(started - created_epoch) <= _LEGACY_LOG_START_TOLERANCE_SECONDS:
+        if abs(started - created_epoch) <= _UNTAGGED_LOG_START_TOLERANCE_SECONDS:
             return True
     return False
 

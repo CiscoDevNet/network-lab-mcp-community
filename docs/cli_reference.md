@@ -12,6 +12,12 @@ The command grammar (`src/network_lab_mcp/cli/grammar.py`) is the single
 source of truth for everything in this document: parsing, abbreviation,
 completion, `?` help, and error reporting all walk the same trie.
 
+## Launching
+
+`network-lab` (also `./run_cli.sh`) starts the interactive CLI. `network-lab --help`, `--version` and
+`network-lab doctor` are read-only and never initialize anything. Unknown arguments are an error. See
+[installation.md](installation.md).
+
 ## Configuration model in one line
 
 - **running-config** (`running` mode): *which* topology/scenario/references
