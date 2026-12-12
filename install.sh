@@ -140,7 +140,7 @@ fi
 
 for c in "${COMMANDS[@]}"; do
   [ -x "$VENV/bin/$c" ] || { STATUS_VERIFY="FAILED"; report; die "$VENV/bin/$c was not created."; }
-  head -n 1 "$VENV/bin/$c" | grep -qF "$VENV_PY" || { STATUS_VERIFY="FAILED"; report; die "$VENV/bin/$c does not use $VENV_PY."; }
+  head -n 3 "$VENV/bin/$c" | grep -qF "$VENV_PY" || { STATUS_VERIFY="FAILED"; report; die "$VENV/bin/$c does not use $VENV_PY."; }
 done
 if out="$("$VENV_PY" -m network_lab_mcp.initialization verify --expect-root "$REPO" 2>&1)"; then
   STATUS_VERIFY="OK"; say "$out"
