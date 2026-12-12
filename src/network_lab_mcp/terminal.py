@@ -970,9 +970,12 @@ def _pane_state(session_name: str) -> str:
     return "exited" if lines and lines[0] == "1" else "running"
 
 
-def _list_sessions(prefix: str) -> list[str]:
-    if not _server_has_any_session():
-        return []
+def _list_owned_sessions(prefixes: tuple[str, ...]) -> list[str]:
+    """Names of the sessions of this environment that start with one of
+    `prefixes`, from ONE tmux query (the name, creation time and ownership tag
+    of every session in a single list-sessions call). Sessions of other
+    environments, and sessions whose ownership cannot be confirmed, are not
+    listed. tmux answering with an error (no server) means no sessions."""
     result = _run(["list-sessions", "-F", "#{session_name}|" + _OWNER_FORMAT], check=False)
     if result.returncode != 0:
         return []
@@ -982,11 +985,15 @@ def _list_sessions(prefix: str) -> list[str]:
         if len(parts) != 3:
             continue
         name, created, tag = parts
-        if not name.startswith(prefix):
+        if not name.startswith(prefixes):
             continue
-        if _ownership(name, created, tag) == "own":  # other environments' sessions are not listed
+        if _ownership(name, created, tag) == "own":
             names.append(name)
     return names
+
+
+def _list_sessions(prefix: str) -> list[str]:
+    return _list_owned_sessions((prefix,))
 
 
 def _close_session(session_name: str) -> bool:
@@ -2931,6 +2938,20 @@ def discovery_device_name(session_name: str) -> str:
     if not is_discovery_session(session_name):
         raise TerminalError(f"'{session_name}' is not a Discovery session.")
     return session_name[len(DISCOVERY_PREFIX) :]
+
+
+def list_monitor_candidate_device_ids() -> list[str]:
+    """Device IDs that have a production or Discovery session of this
+    environment right now, from a single tmux query (a read-only snapshot for
+    `terminal monitor` completion and eligibility; it never inspects pane
+    state, and every later operation re-checks ownership itself)."""
+    ids = []
+    for name in _list_owned_sessions((PRODUCTION_PREFIX, DISCOVERY_PREFIX)):
+        if name.startswith(PRODUCTION_PREFIX):
+            ids.append(production_device_name(name))
+        else:
+            ids.append(discovery_device_name(name))
+    return ids
 
 
 def list_discovery_device_ids() -> list[str]:

@@ -290,9 +290,8 @@ def _monitor_terminal_target_names(session: cfgmod.CliSession) -> tuple[str, ...
         committed_devices = tuple((topology.get("devices") or {}).keys())
     except lab.LabConfigError:
         pass
-    session_devices = tuple(s["device"] for s in terminal.list_device_sessions())
-    discovery_devices = tuple(terminal.list_discovery_device_ids())
-    return tuple(dict.fromkeys((*committed_devices, *session_devices, *discovery_devices)))
+    live_devices = tuple(terminal.list_monitor_candidate_device_ids())
+    return tuple(dict.fromkeys((*committed_devices, *live_devices)))
 
 
 def build_context(session: cfgmod.CliSession) -> grammar.CliContext:
