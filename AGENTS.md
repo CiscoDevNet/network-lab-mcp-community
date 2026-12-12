@@ -78,6 +78,10 @@ python -m pytest
 ```
 
 - The default run never touches real hardware, and the test suite redirects `tmux` to a disposable socket.
+- Every run is confined to an isolation root under `/tmp` (scrubbed `HOME`, `XDG_*`, `TMUX_TMPDIR`, `PIPX_*`; `TMUX`,
+  `NETWORK_LAB_HOME` and similar removed) by `tests/isolation_guard.py`, which also refuses any `tmux` call that would
+  resolve outside that root. To run another command (an installer, `pipx`, an MCP server) under the same confinement use
+  `python tests/isolated_run.py -- COMMAND ...`. It is a safety net, not an OS sandbox.
 - Tests that need real devices (`tests/test_real_lab_iosxr.py`) are skipped unless `NETWORK_LAB_REAL_TESTS=1` is
   set. Set it only when the user has explicitly approved running against their lab, never by default, and never use
   `--showlocals` in that case.

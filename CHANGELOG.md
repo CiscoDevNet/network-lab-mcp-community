@@ -13,6 +13,13 @@
 - `install.sh` for a Source Checkout (own `.venv`, no `sudo`, no overwriting of other installations' commands).
 - Per-context tmux sockets and a session ownership tag; an installation refuses sessions owned by another. The Source
   Checkout keeps the socket name `network-lab-mcp`. Cross-installation exclusion of a physical device is not provided.
+- Operations on one terminal session are now serialized across processes (CLI, MCP servers, checkouts sharing the
+  classic socket) by a per-session file lock identified by tmux socket and session name, kept in a user-owned `0700`
+  directory beside the tmux socket directory (never inside a data root). Waits are bounded and unsafe lock locations
+  are refused. Processes started by an older version do not take these locks.
+- `terminal monitor` completion reads the sessions of the current environment with one tmux query instead of several per
+  session (about 2.4 s to about 6 ms with 100 sessions in an isolated benchmark).
+- Test runs are confined to an isolation root (`tests/isolation_guard.py`, `tests/isolated_run.py`).
 - New access-info files are created `0600` (directories `0700`); a CLI commit tightens an existing access-info file.
 - Packaged public defaults and a wheel/sdist that exclude `lab/`, `logs/`, tests and private data.
 

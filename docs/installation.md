@@ -161,9 +161,51 @@ Things to know:
   Existing sessions are never retagged, renamed or killed.
 - Two commands with the same name earlier on `PATH` can shadow an installation. `doctor` reports a command that
   resolves to a different installation and prints the absolute path of this one.
+- **Installing both kinds on one machine.** `install.sh` and `pipx` each expose `network-lab` and `network-lab-mcp`
+  in a bin directory (by default `~/.local/bin` for both). Neither replaces a command it does not own. When both
+  target the same directory, whichever was installed first keeps the name: `install.sh` reports the conflict and
+  exits 3, and `pipx` (checked with pipx 1.21.1; other versions may differ) prints a warning that it left the existing
+  file in place and still exits 0, so read its message. A *dangling* symlink is replaced by pipx. Installation success and
+  command resolution are separate facts: always check which program a bare name runs
+  (`command -v network-lab`, `network-lab doctor`) and, when it is not the one you want, run the installation's
+  absolute path (printed by `./install.sh`, or `<pipx venv>/bin/network-lab`), or put its bin directory first on
+  `PATH`. Give your MCP client the absolute path.
 - **Cross-installation device exclusion is not provided.** Separate installations isolate their sessions, but nothing
   prevents two of them from driving the same physical device at the same time. Coordinate by hand; `doctor` always
   prints this as a warning.
+
+## Runtime isolation, session ownership and locks
+
+- **Socket.** A Source Checkout uses the historical tmux socket `network-lab-mcp`; every other environment has its own
+  `network-lab-mcp-<context id>`, derived from the canonical data root (the same directory reached through two
+  spellings or symlinks is one environment). There is never a fallback from one socket to another.
+- **Ownership.** Each session this program creates carries its environment's identifier as a tmux option. A session
+  tagged for another environment, or whose ownership cannot be confirmed, is not used, listed, renamed or closed.
+- **Session lock.** Operations on one session (open, authenticate, send, read, close, recording start/stop, discovery)
+  hold an exclusive lock that works across threads *and* across processes (CLI, MCP servers, several checkouts that
+  share the classic socket). The lock is identified by the tmux socket (directory and name) and the session name, so two
+  processes that address the same session always contend for the same lock, while different devices, sessions or
+  sockets never wait for each other. A wait is bounded (120 s); on timeout the operation is refused with a clear
+  message and nothing is changed. Terminal monitor snapshots do not take the lock.
+- **Where the locks live.** `<tmux socket base>/network-lab-locks-<uid>/` (the base is `TMUX_TMPDIR`, else `/tmp`), a
+  directory owned by you with mode 0700, next to tmux's own `tmux-<uid>`. It is **not** inside any data root:
+  using a Source Checkout never creates `~/.network-lab`, and initializing a package install never touches another
+  environment's locks. The directory and its empty `*.lock` files are never deleted by this program (deleting a file
+  another process holds open would let two processes lock different files). A file, symlink or directory that is not
+  what is expected (symlink, wrong owner, group/other-accessible) is refused. The operating system releases a lock when
+  its process ends, including after a crash. Removing the directory while nothing runs is safe.
+- **Limits.** This coordinates Network Lab MCP processes with each other. It does not stop an unrelated program of the
+  same account from running tmux commands directly, it is not a multi-tenant security boundary, and processes started
+  by an older version of this software do not take these locks. Restart the CLI and your MCP client after an upgrade.
+
+## Source Checkout, editable installs and day-to-day use
+
+A Source Checkout installation is an *editable* installation: the installed commands run whatever code is currently
+checked out in that directory. Switching branches, pulling or editing there changes what starts next time (a process
+that is already running keeps the code it loaded; switching branches does not restore package metadata or entry
+points by itself). Keep development work in a separate clone with its own Python environment, and use a checkout that
+stays on the branch you intend to run for everyday work. Always point your MCP client at the absolute path of the
+installation you mean.
 
 ## Upgrade and removal
 
@@ -175,6 +217,11 @@ Things to know:
   data root (including any access-info you created) is **kept**; delete it yourself if you want it gone. For a Source
   Checkout, remove the two links in the bin directory and the checkout directory as you see fit.
 - Normal start, `doctor`, install and upgrade never change the permissions of existing files.
+- Programs already running keep running the old version: restart the CLI and the MCP client (which starts
+  `network-lab-mcp`) after an upgrade. Existing tmux sessions of the environment are left untouched by upgrade,
+  reinstall and uninstall, and the environment keeps its identity (data root, socket, lock names) across them.
+- A deleted sample file is not restored by an upgrade or reinstall, and an existing data root is never overwritten by
+  fresh sample data.
 
 ## Private data and permissions
 
@@ -186,14 +233,40 @@ Things to know:
 
 ## Platform status
 
-Verified on macOS (arm64) with Python 3.13 and 3.10 and tmux 3.8. Linux (Ubuntu), WSL2 and Raspberry Pi are
-**not verified** for this feature. Use `network-lab doctor` after installing to check your platform.
+| Platform | Status |
+| --- | --- |
+| macOS (arm64), Python 3.13 and 3.10, tmux 3.8, pipx 1.21.1 | VERIFIED (install.sh, pipx wheel and git URL, upgrade, coexistence, MCP, full test suite) |
+| Ubuntu Linux | NOT_TESTED |
+| Windows WSL2 (Ubuntu) | NOT_TESTED |
+| Raspberry Pi (Linux) | NOT_TESTED |
+
+Native Windows is not supported. A result on one platform is not evidence for another.
+
+### Checking another platform yourself
+
+On Ubuntu (22.04 or later), WSL2 Ubuntu or Raspberry Pi OS, with `python3` (3.10+), `python3-venv`, `tmux`, `openssh-client`
+and `pipx` installed through your package manager, and with a throwaway `HOME` so nothing real is touched:
+
+```bash
+export HOME="$(mktemp -d)" TMUX_TMPDIR="$(mktemp -d)" PIPX_HOME="$HOME/pipx" PIPX_BIN_DIR="$HOME/bin"
+mkdir -p "$PIPX_BIN_DIR"; export PATH="$PIPX_BIN_DIR:$PATH"
+```
+
+1. Source Checkout: `./install.sh` in a fresh clone (expect exit 0 and `network-lab doctor` without FAIL; `~/.network-lab`
+   must **not** exist); run it again (nothing changes).
+2. Package Installed: `python -m build` in a clean copy, then `pipx install dist/*.whl`; run `network-lab --version`,
+   `network-lab doctor` (nothing is created), then start `network-lab-mcp` from an MCP client or the SDK once: `~/.network-lab`
+   appears with `lab/`, `state/` and `init-manifest.json`.
+3. Both together: repeat 1 and 2 in one `HOME`; commands conflict in the bin directory as described above; run each by absolute path
+   and check `doctor` shows different data roots and tmux sockets.
+4. Preservation: edit `~/.network-lab/lab/settings.yaml`, `pipx install --force` the wheel (and a wheel with a higher version),
+   `pipx uninstall`, reinstall: the data must be unchanged.
+5. Remove the throwaway `HOME` and `TMUX_TMPDIR` afterwards.
 
 ## Limitations
 
 - No cross-installation exclusion for physical devices (above).
 - Session ownership is checked at the point where this program calls `tmux`; it does not stop another program on
   the same user account from using the `tmux` socket directly.
-- Cross-process locking of a single device session is not provided; avoid starting two MCP clients against the same
-  installation and device simultaneously.
+- Processes started before the session locks existed do not take them (restart after upgrading).
 - The MCP protocol is not exercised by `doctor`.

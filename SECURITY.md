@@ -515,6 +515,9 @@ require human confirmation.
   changed implicitly; `network-lab doctor` warns (count only) about an edited access-info file that other users can
   read. A package install keeps its data in `~/.network-lab/` (or `NETWORK_LAB_HOME`), which uninstalling does not
   remove.
+- Operations on a session hold an exclusive cross-process lock named by tmux socket and session name, in a user-owned
+  `0700` directory outside every data root; a lock location that is a symlink or accessible to others is refused and a
+  wait times out rather than proceeding. This coordinates Network Lab MCP processes only.
 - Separate installations use separate tmux sockets and an ownership tag on each session, so one refuses the other's
   sessions. This is an isolation aid, not an access control against another program running as the same user, and it
   does **not** prevent two installations from operating the same physical device at once.
