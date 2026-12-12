@@ -153,12 +153,30 @@ def _command_of(pid: int) -> str | None:
     return r.stdout.strip() if r.returncode == 0 else None
 
 
+def _leader_state_from_process_table(proc: subprocess.Popen) -> str:
+    """Same answer as the waitid probe, without reaping, where os.waitid does
+    not exist: ask `ps` about the pid. A child we have not reaped keeps its pid
+    (it cannot be recycled), so a pid that is gone was reaped by someone else,
+    a 'Z' state is an exited-but-unreaped zombie, anything else is running."""
+    try:
+        r = subprocess.run(["ps", "-o", "stat=", "-p", str(proc.pid)], capture_output=True, text=True, timeout=10,
+                           env=_PS_ENV)
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    state = r.stdout.strip()
+    if r.returncode == 1 and not state:
+        return "reaped"
+    if r.returncode != 0 or not state:
+        return "unknown"
+    return "exited" if state.startswith("Z") else "running"
+
+
 def _leader_state(proc: subprocess.Popen) -> str:
     """'running' | 'exited' (zombie, still unreaped) | 'reaped' | 'unknown'. Never reaps."""
     if proc.returncode is not None:
         return "reaped"
-    if not hasattr(os, "waitid"):
-        return "unknown"
+    if not hasattr(os, "waitid"):  # e.g. macOS before Python 3.13
+        return _leader_state_from_process_table(proc)
     try:
         r = os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
     except ChildProcessError:
@@ -200,16 +218,12 @@ def _terminate(rec: _Owned) -> str:
         DISOWNED.append(f"pid={proc.pid} cfg={rec.cfg}: ownership not established, nothing signalled")
         return "disowned"
     deadline = time.monotonic() + TERM_GRACE
-    if hasattr(os, "waitid"):
-        while _leader_state(proc) == "running" and time.monotonic() < deadline:
-            time.sleep(0.05)
-    else:
-        time.sleep(1.0)
+    while _leader_state(proc) == "running" and time.monotonic() < deadline:
+        time.sleep(0.05)
     _signal_group(rec, signal.SIGKILL)  # leader still unreaped here, so the group id is still ours
-    if hasattr(os, "waitid"):
-        end = time.monotonic() + 1.0
-        while _leader_state(proc) == "running" and time.monotonic() < end:
-            time.sleep(0.02)
+    end = time.monotonic() + 1.0
+    while _leader_state(proc) == "running" and time.monotonic() < end:
+        time.sleep(0.02)
     _signal_group(rec, signal.SIGKILL)  # sweep members forked while the first kill was being delivered
     try:
         proc.wait(timeout=KILL_GRACE)

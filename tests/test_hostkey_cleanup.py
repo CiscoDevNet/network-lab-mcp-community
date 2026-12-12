@@ -260,7 +260,7 @@ def test_unknown_leader_state_without_waitid_still_checks_returncode(clean_owned
     leader = subprocess.Popen(["true"], start_new_session=True)
     leader.wait()
     _own(leader)
-    monkeypatch.delattr(hsup.os, "waitid")
+    monkeypatch.delattr(hsup.os, "waitid", raising=False)  # absent on macOS before Python 3.13 anyway
     calls = []
     monkeypatch.setattr(hsup.os, "killpg", lambda *a: calls.append(a))
     hsup.reap_owned()
@@ -412,3 +412,20 @@ def test_reap_only_touches_processes_this_process_started(tmp_path, clean_owned)
     finally:
         victim.kill()
         victim.wait()
+
+
+def test_leader_state_without_waitid_distinguishes_running_exited_and_reaped(monkeypatch):
+    """The process-table fallback (used where os.waitid does not exist) gives the
+    same three answers as the waitid probe and never reaps."""
+    monkeypatch.delattr(hsup.os, "waitid", raising=False)
+    leader = subprocess.Popen(["sh", "-c", "sleep 60"], start_new_session=True)
+    zombie = subprocess.Popen(["sh", "-c", "exit 0"], start_new_session=True)
+    try:
+        time.sleep(0.5)
+        assert hsup._leader_state(leader) == "running"
+        assert hsup._leader_state(zombie) == "exited" and zombie.returncode is None  # not reaped by the probe
+        os.waitpid(zombie.pid, 0)  # reaped behind Popen's back
+        assert hsup._leader_state(zombie) == "reaped"
+    finally:
+        os.killpg(leader.pid, signal.SIGKILL)
+        leader.wait()
