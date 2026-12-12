@@ -27,11 +27,16 @@ def test_exactly_the_seven_baseline_tools():
     assert sorted(current()) == sorted(BASELINE) and len(BASELINE) == 7
 
 
+def _normalized(entry):
+    # Python 3.13 strips docstring indentation at compile time; earlier versions keep it.
+    return {**entry, "description": " ".join(entry["description"].split())}
+
+
 def test_six_tools_are_identical_to_baseline():
     now = current()
     for name in BASELINE:
         if name != "terminal_read":
-            assert now[name] == BASELINE[name], name
+            assert _normalized(now[name]) == _normalized(BASELINE[name]), name
 
 
 def test_terminal_read_only_gains_optional_recording():

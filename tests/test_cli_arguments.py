@@ -123,6 +123,7 @@ def test_doctor_warns_about_loose_private_permissions_and_changes_nothing(monkey
     context = ec.resolve_context()
     initialization.initialize_data_root(context)
     loose = context.lab_root / "access-info" / "sample_lab.yaml"
+    loose.write_text(loose.read_text() + "# locally edited\n")  # an edited definition is private
     loose.chmod(0o644)
     assert diagnostics.run_doctor() == 0
     out = capsys.readouterr().out
