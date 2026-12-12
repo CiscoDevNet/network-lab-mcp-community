@@ -137,6 +137,38 @@ def test_logging_attached_before_earliest_immediate_output(isolated_logs, monkey
     terminal.close_device_terminal("R9")
 
 
+def test_logging_is_attached_and_verified_before_the_transport_is_released(isolated_logs, monkeypatch):
+    """The ordering the banner test depends on, observed directly: at the moment the
+    launch gate is released (the first instant the transport can print anything) the
+    pane has produced no output yet, its pipe is attached, and the log file exists."""
+    monkeypatch.setattr(
+        terminal, "_build_transport_command", lambda config, **kw: ("ssh", ["echo", "IMMEDIATE-BANNER"])
+    )
+    monkeypatch.setattr(
+        terminal, "_authenticate_managed_session",
+        lambda device_name, device_config, session_name, **kwargs: _wait_until(
+            lambda: terminal._pane_state(session_name) == "exited", timeout=10
+        ),
+    )
+    observed = {}
+    real_release = terminal._release_launch_gate
+
+    def observe_then_release(pane_id):
+        observed["pipe"] = terminal._run(["display-message", "-p", "-t", pane_id, "#{pane_pipe}"]).stdout.strip()
+        observed["output_so_far"] = terminal._run(["capture-pane", "-p", "-t", pane_id]).stdout.strip()
+        log_dir = isolated_logs / "R9"
+        observed["log_files"] = [p.name for p in log_dir.iterdir()] if log_dir.is_dir() else []
+        real_release(pane_id)
+
+    monkeypatch.setattr(terminal, "_release_launch_gate", observe_then_release)
+    with pytest.raises(terminal.TerminalError, match="connection ended"):
+        terminal.open_device_terminal("R9", {"transport": "ssh", "address": "192.0.2.1"})
+    assert observed["pipe"] == "1"
+    assert observed["output_so_far"] == ""
+    assert len(observed["log_files"]) == 1
+    terminal.close_device_terminal("R9")
+
+
 def test_later_output_still_reaches_the_log_after_the_banner(isolated_logs, monkeypatch):
     monkeypatch.setattr(
         terminal,
