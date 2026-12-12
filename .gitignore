@@ -18,6 +18,8 @@ htmlcov/
 
 # Local runtime lab selection (private, machine-specific).
 lab/settings.yaml
+lab/init-manifest.json
+lab/.init.lock
 
 # Real topology data is private lab information by default.
 # Only the fictional sample topology is tracked.

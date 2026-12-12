@@ -30,7 +30,7 @@ from typing import Any
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from network_lab_mcp import __version__, lab, terminal
+from network_lab_mcp import __version__, execution_context, initialization, lab, terminal
 from network_lab_mcp import recording as recording_mod
 
 logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(levelname)s network-lab-mcp: %(message)s")
@@ -226,6 +226,14 @@ def terminal_close(device: str) -> dict:
 
 
 def main() -> None:
+    # A new package-installed environment is created here, before any protocol
+    # traffic; failures go to stderr only (stdout is reserved for MCP) and stop
+    # the server instead of falling back to another environment.
+    try:
+        initialization.prepare_for_start()
+    except (execution_context.ContextResolutionError, initialization.InitializationError) as exc:
+        print(f"network-lab-mcp: {exc}", file=sys.stderr)
+        sys.exit(1)
     mcp.run(transport="stdio")
 
 

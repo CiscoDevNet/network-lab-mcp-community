@@ -44,6 +44,8 @@ from prompt_toolkit.utils import get_cwidth
 
 import network_lab_mcp
 from network_lab_mcp import discovery
+from network_lab_mcp import execution_context
+from network_lab_mcp import initialization
 from network_lab_mcp import interface_identity
 from network_lab_mcp import lab
 from network_lab_mcp import terminal
@@ -51,10 +53,6 @@ from network_lab_mcp.cli import config as cfgmod
 from network_lab_mcp.cli import editor
 from network_lab_mcp.cli import grammar
 
-# Repo checkout root, for a best-effort `git rev-parse` in `show version`.
-# Mirrors lab.find_lab_root()'s own repo-root computation; independent of it
-# so `show version` never depends on lab/ existing or being valid.
-_REPO_ROOT = Path(network_lab_mcp.__file__).resolve().parent.parent.parent
 
 
 class _ExitCli(Exception):
@@ -1159,10 +1157,14 @@ def _run_git(*args: str) -> str:
     """Shared best-effort `git` invocation for `show version`'s checkout
     metadata. Never raises and never surfaces a raw git error: missing
     `git`, a non-repository checkout, or any other failure all collapse to
-    "unavailable"."""
+    "unavailable". Git is only asked about the Source Checkout this process
+    runs from; a package-installed environment never queries any repository."""
+    context = execution_context.current_context_or_none()
+    if context is None or context.program_root is None or context.installation_mode != execution_context.MODE_SOURCE_CHECKOUT:
+        return "not applicable"
     try:
         result = subprocess.run(
-            ["git", "-C", str(_REPO_ROOT), *args],
+            ["git", "-C", str(context.program_root), *args],
             capture_output=True,
             text=True,
             timeout=2,
@@ -2873,13 +2875,42 @@ def run() -> None:
             break
 
 
-def main() -> None:
+CLI_USAGE = """\
+usage: network-lab [--help | --version | doctor]
+
+Network Lab CLI: the human configuration and control plane for lab definitions.
+
+  (no arguments)  start the interactive CLI
+  --help          show this help
+  --version       show the installed version
+  doctor          check this installation and environment (read-only)
+"""
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else list(argv)
+    if args:
+        if args == ["--help"]:
+            print(CLI_USAGE, end="")
+            return 0
+        if args == ["--version"]:
+            print(f"Network Lab MCP {network_lab_mcp.__version__}")
+            return 0
+        if args == ["doctor"]:
+            from network_lab_mcp import diagnostics
+
+            return diagnostics.run_doctor()
+        print(f"network-lab: unrecognized arguments: {' '.join(args)}", file=sys.stderr)
+        print("See 'network-lab --help'.", file=sys.stderr)
+        return 2
     try:
+        initialization.prepare_for_start()
         run()
-    except lab.LabConfigError as exc:
+    except (execution_context.ContextResolutionError, initialization.InitializationError, lab.LabConfigError) as exc:
         print(f"% {exc}", file=sys.stderr)
-        sys.exit(1)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

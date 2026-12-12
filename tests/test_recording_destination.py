@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from network_lab_mcp import execution_context
 from network_lab_mcp import lab, mcp_server, recording, terminal
 from tests import recording_support as rs
 
@@ -51,9 +52,9 @@ def test_empty_explicit_roots_refuse_recording_but_not_terminal(env, monkeypatch
 
 def test_invalid_or_protected_roots_fail_closed_entirely(env, monkeypatch):
     s = rs.open_local_session("R1")
-    repo = str(terminal._REPO_ROOT)
+    repo = str(execution_context.current_context().program_root)
     bad_entries = [
-        "relative/dir", str(env / "missing"), repo, str(Path(repo) / "lab"), str(terminal._REPO_ROOT.parent),
+        "relative/dir", str(env / "missing"), repo, str(Path(repo) / "lab"), str(execution_context.current_context().program_root.parent),
         "/", str(recording.STATE_ROOT.parent), str(terminal.LOGS_ROOT), str(env) + "/../work",
     ]
     for bad in bad_entries:

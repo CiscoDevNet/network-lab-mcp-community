@@ -171,9 +171,9 @@ def _isolated_recording_state_root(monkeypatch, tmp_path_factory):
 def _repository_recording_state_untouched():
     """Safety net: no test may create or change anything in the repository's
     own logs/recording (a test that undid the isolation above once did)."""
-    from network_lab_mcp import recording
+    from network_lab_mcp import execution_context
 
-    real = recording.terminal._REPO_ROOT / "logs" / "recording"
+    real = execution_context.current_context().recording_state_root
 
     def listing():
         return sorted((p.name, p.stat().st_mtime_ns) for p in real.iterdir()) if real.is_dir() else None

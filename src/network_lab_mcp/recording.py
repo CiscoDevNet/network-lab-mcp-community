@@ -28,10 +28,21 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from network_lab_mcp import recording_roots, recording_text, terminal
+from network_lab_mcp import execution_context, recording_roots, recording_text, terminal
 
 SCHEMA_VERSION = 1
-STATE_ROOT = terminal._REPO_ROOT / "logs" / "recording"
+# Recording state lives in the execution context's state root. Tests may
+# replace this with a temporary directory.
+_CONTEXT = execution_context.current_context_or_none()
+STATE_ROOT = _CONTEXT.recording_state_root if _CONTEXT is not None else None
+
+
+def _state_root() -> Path:
+    if STATE_ROOT is None:
+        raise terminal._context_error()
+    return STATE_ROOT
+
+
 ROOTS_ENV = recording_roots.ROOTS_ENV
 
 POLL_INTERVAL = 0.05
@@ -102,7 +113,8 @@ def _now() -> str:
 
 def _paths(device: str) -> tuple[Path, Path]:
     digest = hashlib.sha256(device.encode("utf-8")).hexdigest()[:32]
-    return STATE_ROOT / f"{digest}.json", STATE_ROOT / f"{digest}.lock"
+    root = _state_root()
+    return root / f"{digest}.json", root / f"{digest}.lock"
 
 
 def _valid_source_path(device: str, value) -> bool:
@@ -185,7 +197,7 @@ def _persist(device: str, st: dict, tag: str) -> None:
     state_path, _ = _paths(device)
     tmp = state_path.with_name(f"{state_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
     try:
-        os.makedirs(STATE_ROOT, mode=0o700, exist_ok=True)
+        os.makedirs(_state_root(), mode=0o700, exist_ok=True)
         data = json.dumps(st, sort_keys=True).encode("utf-8")
         fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
         try:
@@ -194,7 +206,7 @@ def _persist(device: str, st: dict, tag: str) -> None:
         finally:
             os.close(fd)
         os.replace(tmp, state_path)
-        dfd = os.open(str(STATE_ROOT), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        dfd = os.open(str(_state_root()), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         try:
             os.fsync(dfd)
         finally:
@@ -246,7 +258,7 @@ class RecordingLock:
             return self
         self._have_tl = True
         try:
-            os.makedirs(STATE_ROOT, mode=0o700, exist_ok=True)
+            os.makedirs(_state_root(), mode=0o700, exist_ok=True)
             _, lock_path = _paths(self.device)
             self._fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
             while True:
@@ -488,7 +500,12 @@ def wait_stable(fd: int) -> tuple[str, int | None]:
 def _protected_dirs() -> list[str]:
     from network_lab_mcp import lab
 
-    found = [str(terminal._REPO_ROOT), str(terminal.LOGS_ROOT), str(STATE_ROOT)]
+    found = [str(p) for p in (terminal.LOGS_ROOT, STATE_ROOT) if p is not None]
+    context = execution_context.current_context_or_none()
+    if context is not None:
+        found += [str(context.data_root), str(context.state_root)]
+        if context.program_root is not None:
+            found.append(str(context.program_root))
     with contextlib.suppress(Exception):
         found.append(str(lab.find_lab_root()))
     return found
@@ -1285,7 +1302,7 @@ def hold_for_deletion(devices):
     locks = []
     try:
         for device in sorted(set(devices)):
-            if not STATE_ROOT.is_dir():
+            if not _state_root().is_dir():
                 continue
             lock = RecordingLock(device, LIFECYCLE_LOCK_WAIT).acquire()
             locks.append(lock)

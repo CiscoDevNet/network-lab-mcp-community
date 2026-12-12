@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from network_lab_mcp import execution_context
 from network_lab_mcp import lab, mcp_server, recording, recording_roots, terminal
 from tests import recording_support as rs
 
@@ -144,7 +145,7 @@ def test_home_unknown_fails_closed(tmp_path, monkeypatch):
 
 
 def test_repository_and_protected_startup_directories_are_refused(monkeypatch):
-    repo = str(terminal._REPO_ROOT)
+    repo = str(execution_context.current_context().program_root)
     for d in (repo, os.path.join(repo, "lab"), os.path.join(repo, "src")):
         monkeypatch.delenv(recording.ROOTS_ENV, raising=False)
         monkeypatch.setattr(recording_roots, "STARTUP", recording_roots.capture(d))

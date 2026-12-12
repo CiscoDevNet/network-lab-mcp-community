@@ -154,6 +154,7 @@ def _raw_wrapper_session(name_suffix: str, *argv: str) -> tuple[str, str]:
         ["new-session", "-d", "-s", session, "-x", "220", "-y", "50", "-P", "-F", "#{pane_id}",
          "/bin/sh", "-c", terminal._LAUNCH_GATE_SCRIPT, "sh", *argv]
     )
+    terminal.tag_session_owner(session)
     return session, out.stdout.strip()
 
 
@@ -303,6 +304,7 @@ def test_pane_identity_mismatch_fails_closed(monkeypatch, tmp_path):
 def test_session_without_identity_marker_is_refused_and_not_reused(tmp_path):
     session = terminal.derive_production_session_name("LEG1")
     terminal._run(["new-session", "-d", "-s", session, "-x", "80", "-y", "24"])  # shaped like a pre-fix session
+    terminal.tag_session_owner(session)
     with pytest.raises(terminal.TerminalError, match="identity could not be verified"):
         terminal.send_to_device("LEG1", "echo canary", None, True)
     with pytest.raises(terminal.TerminalError, match="older version"):
@@ -315,6 +317,7 @@ def test_send_before_the_start_gate_opens_is_refused(tmp_path):
     out = terminal._run(
         ["new-session", "-d", "-s", session, "-P", "-F", "#{pane_id}", "/bin/sh", "-c", terminal._LAUNCH_GATE_SCRIPT, "sh", "sleep", "30"]
     )
+    terminal.tag_session_owner(session)
     pane = out.stdout.strip()
     terminal._run(["set-option", "-w", "-t", pane, terminal._OPT_PANE_ID, pane])
     terminal._run(["set-option", "-w", "-t", pane, terminal._OPT_GATE, terminal._GATE_PENDING])

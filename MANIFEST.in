@@ -1,0 +1,10 @@
+# Source distribution contents. Everything is listed or excluded explicitly so
+# that user data in a working tree can never be packaged.
+include LICENSE README.md CHANGELOG.md
+recursive-include src/network_lab_mcp *.py *.yaml
+prune lab
+prune logs
+prune tests
+prune docs
+prune .venv
+global-exclude *.pyc __pycache__ .DS_Store settings.yaml *.log *.lock

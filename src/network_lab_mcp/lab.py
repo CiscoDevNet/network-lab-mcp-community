@@ -34,7 +34,7 @@ from typing import Any, Optional
 
 import yaml
 
-from network_lab_mcp import connection_safety, terminal
+from network_lab_mcp import connection_safety, execution_context, resources, terminal
 
 
 class LabConfigError(Exception):
@@ -42,22 +42,29 @@ class LabConfigError(Exception):
 
 
 def find_lab_root() -> Path:
-    """Resolve the lab/ directory owned by this repository checkout.
+    """The lab/ directory of this process's execution context.
 
-    Only a local editable installation is supported, so the lab root is
-    always the sibling lab/ directory of the source checkout providing this
-    module. This must not depend on the caller's current working directory,
-    since Claude Code is normally started from a separate task workspace.
+    Delegates to the single context resolver; it never depends on the caller's
+    current working directory, since MCP clients are normally started from a
+    separate task workspace. Nothing is created here: a data root that does
+    not exist yet is created by the initialization that runs when a normal
+    start of a package-installed environment begins.
     """
-    package_dir = Path(__file__).resolve().parent
-    repo_root = package_dir.parent.parent
-    lab_root = repo_root / "lab"
+    try:
+        context = execution_context.current_context()
+    except execution_context.ContextResolutionError as exc:
+        raise LabConfigError(str(exc)) from exc
+    lab_root = context.lab_root
     if not lab_root.is_dir():
+        if context.layout == execution_context.LAYOUT_SOURCE_CHECKOUT:
+            raise LabConfigError(
+                f"Lab root not found at '{lab_root}'. The Source Checkout must contain its lab/ directory; "
+                "run ./install.sh from the checkout, or restore lab/ from the repository."
+            )
         raise LabConfigError(
-            f"Lab root not found at '{lab_root}'. Network Lab MCP requires a local "
-            "editable installation ('pip install -e .') where the repository "
-            "checkout owns the lab/ directory. Non-editable/wheel installation "
-            "is not a supported configuration."
+            f"Lab root not found at '{lab_root}'. It is created automatically the first time network-lab or "
+            "network-lab-mcp starts with a data directory that does not exist yet; this directory exists "
+            "but is not a Network Lab MCP data directory. Run 'network-lab doctor' for details."
         )
     return lab_root
 
@@ -191,11 +198,11 @@ def read_settings(lab_root: Path | None = None) -> dict:
     """Load the committed running-config (lab/settings.yaml) from disk."""
     lab_root = lab_root or find_lab_root()
     settings_path = lab_root / "settings.yaml"
-    example_path = lab_root / "settings.example.yaml"
     if not settings_path.is_file():
         raise LabConfigError(
-            f"Local settings file not found at '{settings_path}'. Create it once "
-            f"by copying the tracked template, e.g.: cp {example_path} {settings_path}"
+            f"Local settings file not found at '{settings_path}'. For a Source Checkout, run ./install.sh from "
+            "the checkout to create it for a new environment; if this environment was used before, restore the "
+            "file from a backup. 'network-lab doctor' shows which environment is in use."
         )
     settings = _load_yaml(settings_path, "Settings")
     if not isinstance(settings, dict):
@@ -669,7 +676,7 @@ def write_access_info(name: str, data: dict, lab_root: Path | None = None, creat
     """Persist an access-info mapping to lab/access-info/<name>.yaml atomically."""
     lab_root = lab_root or find_lab_root()
     validate_access_info_data(name, data)
-    _write_definition(lab_root / "access-info", name, data, "Access information", create_only)
+    _write_definition(lab_root / "access-info", name, data, "Access information", create_only, private=True)
 
 
 def list_access_info_names(lab_root: Path | None = None) -> list[str]:
@@ -723,7 +730,22 @@ def validate_reference_data(name: str, data: Any) -> None:
 
 def load_principles(lab_root: Path | None = None) -> Any:
     lab_root = lab_root or find_lab_root()
-    return _load_yaml(lab_root / "principles.yaml", "Principles")
+    path = lab_root / "principles.yaml"
+    if not path.is_file():
+        # A package-installed environment has no principles.yaml in its data
+        # root: the principles are program resources that ship with (and are
+        # updated with) the package.
+        context = execution_context.current_context_or_none()
+        if (
+            context is not None
+            and context.layout == execution_context.LAYOUT_DATA_ROOT
+            and lab_root == context.lab_root
+        ):
+            data = yaml.safe_load(resources.default_bytes("principles.yaml"))
+            if data is None:
+                raise LabConfigError("The packaged principles are empty.")
+            return data
+    return _load_yaml(path, "Principles")
 
 
 def load_scenario(name: str, lab_root: Path | None = None) -> Any:
@@ -1011,7 +1033,14 @@ def _list_yaml_stems(directory: Path) -> list[str]:
     return sorted(p.stem for p in directory.glob("*.yaml"))
 
 
-def _atomic_write_yaml(path: Path, data: Any) -> None:
+# Private definitions (access-info holds credentials) are always written
+# owner-only: created 0600 (directory 0700 when newly created), including when
+# an explicit CLI commit replaces an existing, more permissive file.
+PRIVATE_FILE_MODE = 0o600
+PRIVATE_DIR_MODE = 0o700
+
+
+def _atomic_write_yaml(path: Path, data: Any, private: bool = False) -> None:
     """Write YAML atomically: write to a sibling temp file, flush, then replace.
 
     This avoids ever leaving a partially written committed YAML file behind,
@@ -1019,16 +1048,29 @@ def _atomic_write_yaml(path: Path, data: Any) -> None:
     write (see the write_*() callers in cli/config.py, which only call this
     when a scope is actually dirty).
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if private:
+        path.parent.mkdir(mode=PRIVATE_DIR_MODE, parents=True, exist_ok=True)
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(path.name + ".tmp")
-    with tmp_path.open("w", encoding="utf-8") as handle:
+    if private:
+        # Owner-only from the moment the file exists; fchmod also tightens a
+        # leftover temporary file from an interrupted earlier run.
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), PRIVATE_FILE_MODE)
+        os.fchmod(fd, PRIVATE_FILE_MODE)
+        handle_ctx = os.fdopen(fd, "w", encoding="utf-8")
+    else:
+        handle_ctx = tmp_path.open("w", encoding="utf-8")
+    with handle_ctx as handle:
         yaml.safe_dump(data, handle, sort_keys=False, default_flow_style=False, allow_unicode=True)
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(tmp_path, path)
 
 
-def _write_definition(directory: Path, name: str, data: Any, kind_label: str, create_only: bool) -> None:
+def _write_definition(
+    directory: Path, name: str, data: Any, kind_label: str, create_only: bool, private: bool = False
+) -> None:
     """Persist one definition with create and update kept distinct.
 
     - alias / invalid name: refused, nothing touched.
@@ -1048,13 +1090,16 @@ def _write_definition(directory: Path, name: str, data: Any, kind_label: str, cr
     if state == "exact":
         if create_only:
             raise LabConfigError(f"{kind_label} '{name}' already exists; refusing to overwrite it.")
-        _atomic_write_yaml(directory / f"{name}.yaml", data)
+        _atomic_write_yaml(directory / f"{name}.yaml", data, private=private)
         return
-    _create_yaml_exclusive(directory / f"{name}.yaml", data, kind_label, name)
+    _create_yaml_exclusive(directory / f"{name}.yaml", data, kind_label, name, private=private)
 
 
-def _create_yaml_exclusive(path: Path, data: Any, kind_label: str, name: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _create_yaml_exclusive(path: Path, data: Any, kind_label: str, name: str, private: bool = False) -> None:
+    if private:
+        path.parent.mkdir(mode=PRIVATE_DIR_MODE, parents=True, exist_ok=True)
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
     # Unique, dot-prefixed temp name (never matched by the "*.yaml" listing).
     # O_EXCL guarantees it is ours; a stale leftover from a crashed run can
     # never block creation because every attempt draws a fresh random name.
@@ -1063,7 +1108,7 @@ def _create_yaml_exclusive(path: Path, data: Any, kind_label: str, name: str) ->
     for _ in range(10):
         tmp_path = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
         try:
-            fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+            fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, PRIVATE_FILE_MODE if private else 0o666)
             break
         except FileExistsError:
             continue

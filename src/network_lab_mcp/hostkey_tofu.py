@@ -637,7 +637,7 @@ def log_path() -> str:
     runtime = ssh_isolation.active_runtime()
     if runtime is not None:
         return os.path.join(runtime.sandbox, "tofu.log")
-    return os.path.join(str(_terminal().LOGS_ROOT.parent), "hostkey-tofu.log")
+    return os.path.join(str(_terminal()._logs_root().parent), "hostkey-tofu.log")
 
 
 def log_event(**fields) -> None:

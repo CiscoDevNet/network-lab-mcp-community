@@ -844,6 +844,7 @@ def test_monitor_never_calls_any_mutating_terminal_helper():
 
             session_name = terminal.derive_production_session_name(device)
             terminal._run(["new-session", "-d", "-s", session_name, "-x", "220", "-y", "50", "bash", "-c", "sleep 5"])
+            terminal.tag_session_owner(session_name)
             became_active.set()
             time.sleep(0.2)
             terminal._run(["kill-session", "-t", session_name], check=False)
@@ -920,11 +921,13 @@ def test_monitor_never_calls_any_mutating_helper_across_discovery_and_managed():
             managed_session = terminal.derive_production_session_name(device)
 
             terminal._run(["new-session", "-d", "-s", discovery_session, "-x", "220", "-y", "50", "bash", "-c", "sleep 5"])
+            terminal.tag_session_owner(discovery_session)
             assert seen_discovery_active.wait(timeout=_TIMEOUT)
             terminal._run(["kill-session", "-t", discovery_session], check=False)
             assert seen_waiting_after_discovery.wait(timeout=_TIMEOUT)
 
             terminal._run(["new-session", "-d", "-s", managed_session, "-x", "220", "-y", "50", "bash", "-c", "sleep 5"])
+            terminal.tag_session_owner(managed_session)
             assert seen_managed_active.wait(timeout=_TIMEOUT)
             terminal._run(["kill-session", "-t", managed_session], check=False)
             time.sleep(0.1)

@@ -25,10 +25,23 @@ Repository = "https://github.com/CiscoDevNet/network-lab-mcp-community"
 Issues = "https://github.com/CiscoDevNet/network-lab-mcp-community/issues"
 
 [project.scripts]
+network-lab = "network_lab_mcp.cli.main:main"
 network-lab-mcp = "network_lab_mcp.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# Only these public default files are packaged (an explicit allowlist, never a
+# glob). See network_lab_mcp/resources.py.
+[tool.setuptools.package-data]
+"network_lab_mcp.defaults" = [
+    "principles.yaml",
+    "settings.example.yaml",
+    "topology_sample_lab.yaml",
+    "access_info_sample_lab.yaml",
+    "scenario_getting_started.yaml",
+    "reference_cisco_platform_guidance.yaml",
+]
 
 [tool.pytest.ini_options]
 markers = [

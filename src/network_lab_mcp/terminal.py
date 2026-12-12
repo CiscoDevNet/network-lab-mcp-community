@@ -40,10 +40,16 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
-from network_lab_mcp import connection_safety, hostkey_tofu, ssh_isolation, tunnel_safety
+from network_lab_mcp import connection_safety, execution_context, hostkey_tofu, ssh_isolation, tunnel_safety
 
-TMUX_SOCKET_NAME = "network-lab-mcp"
+_CONTEXT = execution_context.current_context_or_none()
+
+# The tmux socket of this process's execution context. A Source Checkout keeps
+# the socket every checkout has always used; any other context has a socket of
+# its own. None only when the context could not be resolved (see _tmux_base()).
+TMUX_SOCKET_NAME = _CONTEXT.tmux_socket if _CONTEXT is not None else None
 
 PRODUCTION_PREFIX = "network-lab-device-"
 TUNNEL_PREFIX = "network-lab-tunnel-"
@@ -55,12 +61,26 @@ BOOTSTRAP_SESSION = "network-lab-bootstrap-initializer"
 HISTORY_LIMIT = 20000
 DEFAULT_READ_LINES = 100
 
-# Repo checkout root, computed the same way lab.find_lab_root() computes its
-# own repo-root-relative-to-this-file's-package-directory path -- kept
-# independent (no import of network_lab_mcp.lab) so this module never
-# depends on lab/ existing or being valid.
-_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-LOGS_ROOT = _REPO_ROOT / "logs" / "terminal"
+# Where terminal transcripts are kept: the execution context's state root.
+# Tests may replace this with a temporary directory.
+LOGS_ROOT = _CONTEXT.terminal_logs_root if _CONTEXT is not None else None
+
+
+def _context_error() -> "TerminalError":
+    error = execution_context.current_context_error()
+    return TerminalError(str(error) if error is not None else "The execution context is not available.")
+
+
+def _logs_root() -> Path:
+    if LOGS_ROOT is None:
+        raise _context_error()
+    return LOGS_ROOT
+
+
+def _tmux_socket_name() -> str:
+    if TMUX_SOCKET_NAME is None:
+        raise _context_error()
+    return TMUX_SOCKET_NAME
 
 _SESSION_START_FORMAT = "%Y%m%dT%H%M%S"
 # Group 1: the session-start timestamp prefix. Group 2 (optional): a
@@ -285,13 +305,75 @@ def _session_lock(session_name: str) -> threading.Lock:
 def _tmux_base() -> list[str]:
     runtime = ssh_isolation.active_runtime()
     if runtime is not None:
-        return [runtime.tmux, "-L", TMUX_SOCKET_NAME]
+        return [runtime.tmux, "-L", _tmux_socket_name()]
     if shutil.which("tmux") is None:
         raise TerminalError("The 'tmux' binary is not available on this system.")
-    return ["tmux", "-L", TMUX_SOCKET_NAME]
+    return ["tmux", "-L", _tmux_socket_name()]
+
+
+# Commands that never act on an existing session's content or lifecycle, or
+# that are used to decide ownership itself; everything else that names one of
+# this project's sessions with -t is checked by _guard_session_target().
+_UNGUARDED_COMMANDS = frozenset({"new-session", "has-session", "list-sessions", "kill-server", "start-server", "server-info"})
+_SESSION_NAME_PREFIX = "network-lab-"
+_OWNERSHIP_CACHE_SECONDS = 0.5
+_ownership_cache: dict[str, float] = {}
+_ownership_cache_lock = threading.Lock()
+
+
+def _target_session_name(args: list[str]) -> Optional[str]:
+    """The Network Lab session an invocation addresses by name, if any."""
+    if not args or args[0] in _UNGUARDED_COMMANDS:
+        return None
+    for index, word in enumerate(args[:-1]):
+        if word == "-t":
+            name = args[index + 1].lstrip("=").split(":", 1)[0]
+            if name.startswith(_SESSION_NAME_PREFIX) and name != BOOTSTRAP_SESSION:
+                return name
+            return None
+    return None
+
+
+def _guard_session_target(args: list[str]) -> None:
+    """Refuse any command that would act on a session of another environment.
+
+    This is the one boundary every tmux call passes through, so no individual
+    operation (send, capture, monitor, recording, close, ...) can reach a
+    session this context does not own. A session that does not exist is left
+    to the command itself to report.
+    """
+    name = _target_session_name(args)
+    if name is None:
+        return
+    now = time.monotonic()
+    with _ownership_cache_lock:
+        if _ownership_cache.get(name, 0.0) > now:
+            return
+    verdict = _session_verdict(name)
+    if verdict in ("own", "missing"):
+        if verdict == "own":
+            with _ownership_cache_lock:
+                _ownership_cache[name] = now + _OWNERSHIP_CACHE_SECONDS
+        return
+    raise _refusal(name, verdict)
+
+
+def _forget_ownership(session_name: str) -> None:
+    with _ownership_cache_lock:
+        _ownership_cache.pop(session_name, None)
 
 
 def _run(args: list[str], *, check: bool = True) -> subprocess.CompletedProcess:
+    _guard_session_target(args)
+    result = _run_unguarded(args, check=check)
+    if args and args[0] == "kill-session":
+        name = _target_session_name(["x", *args[1:]]) if "-t" in args else None
+        if name:
+            _forget_ownership(name)
+    return result
+
+
+def _run_unguarded(args: list[str], *, check: bool = True) -> subprocess.CompletedProcess:
     result = subprocess.run(
         _tmux_base() + args,
         capture_output=True,
@@ -316,13 +398,131 @@ def _server_has_any_session() -> bool:
     return result.returncode == 0
 
 
+# --------------------------------------------------------------------------
+# Session ownership
+#
+# The tmux socket is the isolation boundary between environments: every
+# environment other than a Source Checkout has a socket of its own. Checkouts
+# still share the one socket they have always used, so every session this code
+# creates also carries its execution context's identifier as a tmux user
+# option. A session that is tagged for another context is never used, listed
+# or closed. A session without a tag was created before ownership tagging
+# existed; it is accepted only by a Source Checkout whose own log directory
+# proves that this checkout created it (the transcript file that was opened
+# when the session started carries the session's start time). Existing
+# sessions are never retagged, renamed or closed to resolve an ambiguity.
+# --------------------------------------------------------------------------
+
+_OPT_OWNER = "@nlm_context"
+# ("|" rather than a tab: tmux rewrites control characters in a non-UTF-8 locale.)
+_OWNER_FORMAT = "#{session_created}|#{" + _OPT_OWNER + "}"
+_LEGACY_LOG_START_TOLERANCE_SECONDS = 3
+
+
+def _own_context_id() -> str:
+    context = execution_context.current_context_or_none()
+    if context is None:
+        raise _context_error()
+    return context.context_id
+
+
+def _session_device_name(session_name: str) -> Optional[str]:
+    for prefix in (PRODUCTION_PREFIX, DISCOVERY_PREFIX, TUNNEL_PREFIX, DISCOVERY_TUNNEL_PREFIX):
+        if session_name.startswith(prefix):
+            return session_name[len(prefix) :]
+    return None
+
+
+def _untagged_session_is_ours(session_name: str, created_epoch: int) -> bool:
+    """True when this Source Checkout's own transcript proves it created the
+    session that has no ownership tag."""
+    context = execution_context.current_context_or_none()
+    if context is None or context.layout != execution_context.LAYOUT_SOURCE_CHECKOUT:
+        return False
+    device = _session_device_name(session_name)
+    if not device or not _NAME_RE.match(device):
+        return False
+    try:
+        names = os.listdir(_logs_root() / device)
+    except (OSError, TerminalError):
+        return False
+    for name in names:
+        match = _LOG_FILENAME_RE.match(name)
+        if not match:
+            continue
+        try:
+            started = time.mktime(datetime.strptime(match.group(1), _SESSION_START_FORMAT).timetuple())
+        except (ValueError, OverflowError):
+            continue
+        if abs(started - created_epoch) <= _LEGACY_LOG_START_TOLERANCE_SECONDS:
+            return True
+    return False
+
+
+def _ownership(session_name: str, created: str, tag: str) -> str:
+    """own | foreign | unverified."""
+    if tag:
+        return "own" if tag == _own_context_id() else "foreign"
+    try:
+        created_epoch = int(created)
+    except ValueError:
+        return "unverified"
+    return "own" if _untagged_session_is_ours(session_name, created_epoch) else "unverified"
+
+
+def _refusal(session_name: str, verdict: str) -> TerminalError:
+    if verdict == "foreign":
+        why = "belongs to another Network Lab environment"
+    else:
+        why = "has no ownership record that proves it belongs to this environment"
+    return TerminalError(
+        f"A tmux session named '{session_name}' exists but {why}, so it was not used. It was not changed or closed; "
+        "close it from the environment that created it (or from tmux directly), then try again."
+    )
+
+
+def tag_session_owner(session_name: str) -> None:
+    """Record this context as the owner of a session this process created."""
+    _run_unguarded(["set-option", "-t", session_name, _OPT_OWNER, _own_context_id()])
+    _forget_ownership(session_name)
+
+
+def _session_verdict(session_name: str) -> str:
+    """own | foreign | unverified | missing for the named session."""
+    if _run_unguarded(["has-session", "-t", session_name], check=False).returncode != 0:
+        return "missing"
+    # (display-message alone cannot tell a missing session apart: tmux answers
+    # an unknown target with an empty success.)
+    result = _run_unguarded(["display-message", "-p", "-t", session_name, _OWNER_FORMAT], check=False)
+    if result.returncode != 0:
+        return "missing"
+    created, _, tag = result.stdout.rstrip("\n").partition("|")
+    return _ownership(session_name, created, tag)
+
+
 def _session_exists(session_name: str) -> bool:
-    result = _run(["has-session", "-t", session_name], check=False)
-    return result.returncode == 0
+    """Whether the session exists. A session owned by another environment (or
+    one whose ownership cannot be confirmed) is refused with TerminalError
+    rather than reported as usable."""
+    if session_name == BOOTSTRAP_SESSION or not session_name.startswith(_SESSION_NAME_PREFIX):
+        # The internal keep-alive session and names outside this project's
+        # namespace are not subject to ownership.
+        return _run_unguarded(["has-session", "-t", session_name], check=False).returncode == 0
+    verdict = _session_verdict(session_name)
+    if verdict == "missing":
+        return False
+    if verdict != "own":
+        raise _refusal(session_name, verdict)
+    return True
 
 
 def _create_session(session_name: str, command: list[str]) -> None:
     _run(["new-session", "-d", "-s", session_name, "-x", "220", "-y", "50", *command])
+    try:
+        tag_session_owner(session_name)
+    except BaseException:
+        _run_unguarded(["kill-session", "-t", session_name], check=False)  # our own half-built session
+        raise
 
 
 # Fixed, non-interactive launch wrapper for managed (production and
@@ -424,6 +624,7 @@ def _create_logged_session(session_name: str, device_name: str, command: list[st
         ]
     )
     try:
+        tag_session_owner(session_name)
         fields = result.stdout.split()
         if len(fields) != 2 or not fields[0].startswith("%"):
             raise TerminalError("Could not determine the new session's pane identity.")
@@ -444,7 +645,8 @@ def _create_logged_session(session_name: str, device_name: str, command: list[st
         _release_launch_gate(pane_id)
         _run(["set-option", "-w", "-t", pane_id, _OPT_GATE, _GATE_OPEN])
     except BaseException:
-        _kill_session_if_exists(session_name)
+        _run_unguarded(["kill-session", "-t", session_name], check=False)  # our own half-built session
+        _forget_ownership(session_name)
         raise
 
 
@@ -599,6 +801,7 @@ def _tmux_exec(args: list[str], *, stdin: bytes | None, timeout: float) -> tuple
     external exception is reduced to a status here, so no exception object
     (which may carry stdin/stdout/stderr) outlives this function. stderr is
     for local classification only and is never copied into an error."""
+    _guard_session_target(args)
     argv = _tmux_base() + args
     status = "ok"
     result = None
@@ -761,10 +964,20 @@ def _pane_state(session_name: str) -> str:
 def _list_sessions(prefix: str) -> list[str]:
     if not _server_has_any_session():
         return []
-    result = _run(["list-sessions", "-F", "#{session_name}"], check=False)
+    result = _run(["list-sessions", "-F", "#{session_name}|" + _OWNER_FORMAT], check=False)
     if result.returncode != 0:
         return []
-    return [name for name in result.stdout.splitlines() if name.startswith(prefix)]
+    names = []
+    for line in result.stdout.splitlines():
+        parts = line.rsplit("|", 2)
+        if len(parts) != 3:
+            continue
+        name, created, tag = parts
+        if not name.startswith(prefix):
+            continue
+        if _ownership(name, created, tag) == "own":  # other environments' sessions are not listed
+            names.append(name)
+    return names
 
 
 def _close_session(session_name: str) -> bool:
@@ -829,7 +1042,7 @@ def _wait_for_pattern(
 
 def _device_log_dir(device_name: str) -> Path:
     _validate_identifier(device_name, "Device name")
-    return LOGS_ROOT / device_name
+    return _logs_root() / device_name
 
 
 def _session_start_timestamp() -> str:
@@ -856,7 +1069,7 @@ def _start_session_logging(session_name: str, device_name: str) -> Path:
     # the log file is created owner-only (0600) *before* tmux's `cat >>`
     # ever opens it -- permissions are never widened-then-narrowed. Existing
     # directories/files are left exactly as they are.
-    LOGS_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _logs_root().mkdir(mode=0o700, parents=True, exist_ok=True)
     log_dir.mkdir(mode=0o700, exist_ok=True)
     timestamp = _session_start_timestamp()
     while True:
@@ -886,10 +1099,11 @@ def list_logged_device_ids() -> list[str]:
     excluded here, the single SSOT this and every other consumer (`show
     logging`, `delete logging ...`, directory-deletion eligibility) reads
     valid device directories from."""
-    if not LOGS_ROOT.is_dir():
+    logs_root = _logs_root()
+    if not logs_root.is_dir():
         return []
     return sorted(
-        p.name for p in LOGS_ROOT.iterdir() if p.is_dir() and not p.is_symlink() and _NAME_RE.match(p.name)
+        p.name for p in logs_root.iterdir() if p.is_dir() and not p.is_symlink() and _NAME_RE.match(p.name)
     )
 
 
@@ -1013,7 +1227,7 @@ def _unlink_eligible_log(path: Path) -> None:
     file can never actually reach here through the exact-match callers
     below, since every path passed in was built from LOGS_ROOT / a
     listed device / a listed filename)."""
-    resolved_root = LOGS_ROOT.resolve()
+    resolved_root = _logs_root().resolve()
     resolved_path = path.resolve()
     if resolved_root != resolved_path and resolved_root not in resolved_path.parents:
         raise TerminalError("Refusing to delete a file outside the terminal log root.")
@@ -1178,7 +1392,7 @@ def _rmdir_device_directory(device_name: str) -> None:
     match that produced this call: refuse anything that is not a direct,
     non-symlink child of LOGS_ROOT."""
     device_dir = _device_log_dir(device_name)
-    resolved_root = LOGS_ROOT.resolve()
+    resolved_root = _logs_root().resolve()
     resolved_dir = device_dir.resolve()
     if resolved_dir.parent != resolved_root:
         raise TerminalError("Refusing to remove a directory outside the terminal log root.")
@@ -2654,7 +2868,10 @@ def _observe_named_session(session_name: str, lines: int) -> tuple[str, str] | N
     caller's fallback/WAITING handling either way; this never raises for
     that. Otherwise returns (status, pane_text) with status "active" or
     "ended"."""
-    state = _pane_state(session_name)
+    try:
+        state = _pane_state(session_name)
+    except TerminalError:
+        return None  # includes a session of another environment: never observed
     if state == "unknown":
         return None
     try:

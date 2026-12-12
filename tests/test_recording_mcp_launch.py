@@ -24,6 +24,7 @@ import pytest
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
+from network_lab_mcp import execution_context
 from network_lab_mcp import recording, terminal
 from tests import recording_support as rs
 
@@ -75,7 +76,7 @@ def workspace(tmp_path):
 
 
 def test_registered_script_exposes_seven_tools_and_reports_the_startup_directory(workspace):
-    assert _SCRIPT.exists() and workspace != terminal._REPO_ROOT
+    assert _SCRIPT.exists() and workspace != execution_context.current_context().program_root
     params = StdioServerParameters(command=str(_SCRIPT), args=[], env=_env(), cwd=str(workspace))
 
     async def work(session):
@@ -94,7 +95,7 @@ def test_registered_script_exposes_seven_tools_and_reports_the_startup_directory
 
 
 def test_registered_script_started_in_the_repository_reports_the_protected_reason():
-    params = StdioServerParameters(command=str(_SCRIPT), args=[], env=_env(), cwd=str(terminal._REPO_ROOT))
+    params = StdioServerParameters(command=str(_SCRIPT), args=[], env=_env(), cwd=str(execution_context.current_context().program_root))
 
     async def work(session):
         return await _call(session, "terminal_read", {"device": "ZZ-NO-SUCH-DEVICE", "recording": {"action": "status"}})
@@ -138,7 +139,7 @@ def test_full_flow_from_a_workspace_outside_the_repository(workspace, tmp_path):
         )
         dest = workspace / "investigation" / "snapshots" / "R1_running-config.txt"
         outside = tmp_path / "outside.txt"
-        inside_repo = terminal._REPO_ROOT / "docs" / "never-written.txt"
+        inside_repo = execution_context.current_context().program_root / "docs" / "never-written.txt"
 
         async def work(session):
             read = lambda **rec: _call(session, "terminal_read", {"device": "R1", "recording": rec})
