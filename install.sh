@@ -30,9 +30,30 @@ VENV_PY="$VENV/bin/python"
 BIN_DIR="${NETWORK_LAB_BIN_DIR:-$HOME/.local/bin}"
 COMMANDS=(network-lab network-lab-mcp)
 
+usage() {
+  cat <<'USAGE'
+Usage: ./install.sh
+
+Installs this Source Checkout into its own .venv (editable), creates
+settings.yaml for a new checkout, and links network-lab and network-lab-mcp
+into a user-level bin directory. No sudo; shell and MCP client configuration
+are never modified; existing commands owned by something else are not replaced.
+
+Environment:
+  PYTHON               Python 3.10+ used to create a new .venv (default: python3)
+  NETWORK_LAB_BIN_DIR  directory for the command links (default: ~/.local/bin)
+
+Exit status:
+  0  installed, initialized, commands resolve on PATH to this checkout
+  1  installation or verification failed
+  2  installed, but initialization was refused
+  3  installed, but a command could not be linked or is not selected on PATH
+USAGE
+}
+
 if [ "$#" -gt 0 ]; then
   case "$1" in
-    -h|--help) sed -n '2,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) echo "install.sh: unrecognized argument '$1' (see --help)" >&2; exit 64 ;;
   esac
 fi

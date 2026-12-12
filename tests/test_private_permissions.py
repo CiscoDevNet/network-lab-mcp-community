@@ -83,3 +83,27 @@ def test_private_write_does_not_follow_a_symlinked_temporary_file(lab_root, tmp_
     with pytest.raises(OSError):
         lab.write_access_info("mine", DATA, lab_root)
     assert victim.read_text() == "precious"
+
+
+def test_doctor_ignores_only_the_unmodified_public_sample(tmp_path):
+    from network_lab_mcp import diagnostics, execution_context, resources
+
+    root = tmp_path / "root"
+    (root / "lab" / "access-info").mkdir(parents=True)
+    sample = root / "lab" / "access-info" / "sample_lab.yaml"
+    sample.write_bytes(resources.default_bytes("access_info_sample_lab.yaml"))
+    sample.chmod(0o644)
+    context = execution_context.ExecutionContext(
+        context_id="0" * 12,
+        installation_mode=execution_context.MODE_PACKAGE_INSTALLED,
+        resolution_source=execution_context.SOURCE_EXPLICIT,
+        layout=execution_context.LAYOUT_DATA_ROOT,
+        program_root=None,
+        data_root=root,
+        lab_root=root / "lab",
+        state_root=root / "state",
+        tmux_socket="network-lab-mcp-" + "0" * 12,
+    )
+    assert diagnostics._check_permissions(context)[0].status == diagnostics.PASS
+    sample.write_bytes(sample.read_bytes() + b"# edited\n")
+    assert diagnostics._check_permissions(context)[0].status == diagnostics.WARN

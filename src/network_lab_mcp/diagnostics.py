@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from network_lab_mcp import execution_context, initialization, lab
+from network_lab_mcp import execution_context, initialization, lab, resources
 
 PASS = "PASS"
 WARN = "WARN"
@@ -158,6 +158,16 @@ def _check_settings(context: execution_context.ExecutionContext) -> list[Check]:
     return out
 
 
+def _is_unmodified_public_sample(entry: "os.DirEntry[str]") -> bool:
+    """The seeded sample access-info carries only documentation addresses; once edited it is private."""
+    try:
+        sample = resources.default_bytes("access_info_sample_lab.yaml")
+        with open(entry.path, "rb") as handle:
+            return handle.read() == sample
+    except (OSError, KeyError, ValueError):
+        return False
+
+
 def _check_permissions(context: execution_context.ExecutionContext) -> list[Check]:
     directory = context.lab_root / "access-info"
     loose = 0
@@ -170,7 +180,7 @@ def _check_permissions(context: execution_context.ExecutionContext) -> list[Chec
         if not entry.name.endswith(".yaml") or entry.is_symlink():
             continue
         total += 1
-        if stat.S_IMODE(entry.stat().st_mode) & 0o077:
+        if stat.S_IMODE(entry.stat().st_mode) & 0o077 and not _is_unmodified_public_sample(entry):
             loose += 1
     if loose:
         return [
@@ -182,7 +192,7 @@ def _check_permissions(context: execution_context.ExecutionContext) -> list[Chec
                 "definition also tightens its permission).",
             )
         ]
-    return [Check(PASS, "Private file permissions", f"{total} access-info file(s), owner-only")]
+    return [Check(PASS, "Private file permissions", f"{total} access-info file(s), owner-only or the unmodified public sample")]
 
 
 def _check_system_commands() -> list[Check]:
