@@ -252,6 +252,14 @@ inside it. A directory merely *containing* a protected area is allowed (explicit
 directions). Status of the root: `valid`; `invalid` (rule violated or bad setting); `unavailable` (cwd unknown / home
 unknown); `invalidated` (startup directory deleted or replaced after start: `directory_missing`/`directory_replaced`).
 The root is never re-derived from the current directory, and never re-enabled by recreating the path.
+The startup snapshot keeps the directory open (read-only, close-on-exec, so a program the process starts never gets it)
+and takes its `(st_dev, st_ino)` from that descriptor; the current path is compared with the descriptor, not with remembered
+numbers alone. Numbers alone are not an identity over time: on a local file system the inode number of a deleted
+directory that nothing refers to any more can be given to the next directory created (measured on ext4: every time),
+so a different directory at the same path would look like the original. While the descriptor is held, the original
+cannot be freed and its number cannot be reused. The descriptor is closed when the snapshot is discarded and at process
+exit. It does not make the later write atomic with the check: a path swapped between the check and the write by a
+program that does not cooperate is not prevented by this.
 
 Destination check against protected areas (all roots, in `_open_parent`, therefore at start, at the stop pre-check, at
 every save/retry and at publication recovery): the opened parent directory descriptor is walked upward with `..`

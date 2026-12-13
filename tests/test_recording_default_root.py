@@ -177,6 +177,151 @@ def test_unavailable_deleted_and_replaced_startup_directory(tmp_path, monkeypatc
     assert (info["status"], info["reason"]) == ("invalidated", "directory_replaced")
 
 
+# ---------------------------------------------------------------- directory identity of the startup directory
+
+
+def _startup_info(monkeypatch, snapshot):
+    monkeypatch.delenv(recording.ROOTS_ENV, raising=False)
+    monkeypatch.setattr(recording_roots, "STARTUP", snapshot)
+    return recording.root_info()
+
+
+def test_ordinary_changes_inside_the_startup_directory_do_not_invalidate_it(tmp_path, monkeypatch):
+    w = tmp_path / "w"
+    w.mkdir()
+    snap = recording_roots.capture(str(w))
+    assert _startup_info(monkeypatch, snap)["status"] == "valid"
+    (w / "f").write_text("x")
+    (w / "sub").mkdir()
+    (w / "f").unlink()
+    (w / "sub").rmdir()
+    info = recording.root_info()
+    assert (info["status"], info["roots"]) == ("valid", [os.path.realpath(w)])
+
+
+def test_a_renamed_original_with_another_directory_at_its_path_is_a_replacement(tmp_path, monkeypatch):
+    """Does not depend on how the file system hands out inode numbers: the original stays in existence."""
+    w = tmp_path / "w"
+    w.mkdir()
+    _startup_info(monkeypatch, recording_roots.capture(str(w)))
+    w.rename(tmp_path / "moved")
+    info = recording.root_info()
+    assert (info["status"], info["reason"]) == ("invalidated", "directory_missing")
+    w.mkdir()
+    info = recording.root_info()
+    assert (info["status"], info["reason"], info["roots"]) == ("invalidated", "directory_replaced", [])
+
+
+def test_a_directory_deleted_and_recreated_is_never_taken_for_the_original(tmp_path, monkeypatch):
+    """The snapshot itself keeps the original directory alive, so the recreated one cannot share its identity."""
+    w = tmp_path / "w"
+    w.mkdir()
+    snap = recording_roots.capture(str(w))
+    _startup_info(monkeypatch, snap)
+    held = os.fstat(snap["fd"])
+    w.rmdir()
+    assert os.fstat(snap["fd"]).st_nlink == 0  # still the original object, now unlinked
+    w.mkdir()
+    new = os.stat(w)
+    assert (new.st_dev, new.st_ino) != (held.st_dev, held.st_ino)
+    assert recording.root_info()["reason"] == "directory_replaced"
+
+
+def test_a_symbolic_link_put_at_the_startup_path_invalidates_it(tmp_path, monkeypatch):
+    w, other = tmp_path / "w", tmp_path / "other"
+    w.mkdir()
+    other.mkdir()
+    _startup_info(monkeypatch, recording_roots.capture(str(w)))
+    w.rmdir()
+    w.symlink_to(other)
+    info = recording.root_info()
+    assert (info["status"], info["reason"], info["roots"]) == ("invalidated", "directory_replaced", [])
+
+
+def test_changing_the_working_directory_neither_moves_nor_invalidates_the_root(tmp_path, monkeypatch):
+    w, elsewhere = tmp_path / "w", tmp_path / "elsewhere"
+    w.mkdir()
+    elsewhere.mkdir()
+    monkeypatch.chdir(w)
+    _startup_info(monkeypatch, recording_roots.capture())
+    monkeypatch.chdir(elsewhere)
+    info = recording.root_info()
+    assert (info["status"], info["roots"]) == ("valid", [os.path.realpath(w)])
+    w.rmdir()  # no longer anybody's working directory: only the snapshot still refers to it
+    w.mkdir()
+    assert recording.root_info()["reason"] == "directory_replaced"
+
+
+def test_a_snapshot_without_a_descriptor_still_compares_the_recorded_numbers(tmp_path, monkeypatch):
+    w = tmp_path / "w"
+    w.mkdir()
+    info = os.stat(w)
+    path = os.path.realpath(w)
+    good = {"ok": True, "path": path, "dev": info.st_dev, "ino": info.st_ino}
+    assert _startup_info(monkeypatch, good)["status"] == "valid"
+    bad = {"ok": True, "path": path, "dev": info.st_dev, "ino": info.st_ino + 1}
+    assert _startup_info(monkeypatch, bad)["reason"] == "directory_replaced"
+
+
+def test_a_descriptor_that_cannot_be_examined_fails_closed(tmp_path, monkeypatch):
+    w = tmp_path / "w"
+    w.mkdir()
+    snap = recording_roots.capture(str(w))
+    _startup_info(monkeypatch, snap)
+    real_fstat = os.fstat
+
+    def failing(fd):
+        if fd == snap["fd"]:
+            raise OSError(9, "bad descriptor")
+        return real_fstat(fd)
+
+    monkeypatch.setattr(recording_roots.os, "fstat", failing)
+    info = recording.root_info()
+    assert (info["status"], info["reason"], info["roots"]) == ("invalidated", "directory_replaced", [])
+
+
+def test_the_held_descriptor_is_private_and_released_with_the_snapshot(tmp_path):
+    import gc
+    import subprocess
+    import sys
+
+    w = tmp_path / "w"
+    w.mkdir()
+    snap = recording_roots.capture(str(w))
+    fd = snap["fd"]
+    assert os.get_inheritable(fd) is False
+    probe = "import os, sys\ntry:\n    os.fstat(int(sys.argv[1]))\nexcept OSError:\n    print('closed')\nelse:\n    print('inherited')\n"
+    out = subprocess.run([sys.executable, "-c", probe, str(fd)], capture_output=True, text=True, timeout=60).stdout
+    assert out.strip() == "closed"  # a program started by this process does not get the directory
+    del snap
+    gc.collect()
+    with pytest.raises(OSError):
+        os.fstat(fd)
+
+
+def test_capturing_many_times_does_not_leak_descriptors(tmp_path):
+    import gc
+
+    def open_descriptors():
+        return len(os.listdir("/proc/self/fd")) if os.path.isdir("/proc/self/fd") else len(os.listdir("/dev/fd"))
+
+    w = tmp_path / "w"
+    w.mkdir()
+    gc.collect()
+    before = open_descriptors()
+    for _ in range(50):
+        recording_roots.capture(str(w))
+    gc.collect()
+    assert open_descriptors() <= before
+
+
+def test_a_file_or_a_missing_path_is_recorded_as_a_failure_not_a_descriptor(tmp_path):
+    f = tmp_path / "f"
+    f.write_text("x")
+    assert recording_roots.capture(str(f)) == {"ok": False, "reason": "directory_missing"}
+    assert recording_roots.capture(str(tmp_path / "nope"))["ok"] is False
+
+
 def test_status_is_read_only_and_creates_no_state(ws):
     rs.open_local_session("R1")
     before = sorted(p.name for p in recording.STATE_ROOT.glob("*")) if recording.STATE_ROOT.exists() else []

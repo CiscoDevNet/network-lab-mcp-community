@@ -20,9 +20,11 @@ describes roots; destination checks and file operations stay in recording.py.
 
 from __future__ import annotations
 
+import errno
 import os
 import pwd
 import tempfile
+import weakref
 
 ROOTS_ENV = "NETWORK_LAB_RECORDING_ROOTS"
 
@@ -54,16 +56,43 @@ def _inside_or_equal(child: str, ancestor: str) -> bool:
     return child == ancestor or child.startswith(ancestor + "/")
 
 
+class _Snapshot(dict):
+    """A snapshot dict (a plain dict cannot be weakly referenced, which the
+    descriptor's cleanup needs)."""
+
+
 def capture(path: str | None = None) -> dict:
     """Snapshot of a directory (default: this process's current directory),
-    taken once. Failure is recorded, never raised."""
+    taken once. Failure is recorded, never raised.
+
+    The snapshot keeps the directory open (read-only, close-on-exec, never
+    inherited by a program this process starts). Device and inode numbers alone
+    do not identify a directory over time: once the directory is deleted and
+    nothing refers to it any more, a local file system may give its inode number
+    to the next directory created, so a different directory at the same path
+    would look like the original. While the descriptor is held the original
+    directory object stays allocated and its number cannot be reused, and its
+    identity is read from the descriptor, so what was examined is what is
+    remembered. The descriptor is closed when the snapshot is discarded and at
+    process exit."""
     try:
         raw = path if path is not None else os.getcwd()
         real = os.path.realpath(raw)
-        info = os.stat(real)
-        if not os.path.isdir(real):
-            return {"ok": False, "reason": "directory_missing"}
-        return {"ok": True, "path": real, "dev": info.st_dev, "ino": info.st_ino}
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        try:
+            fd = os.open(real, flags)
+        except OSError as exc:
+            if exc.errno in (errno.ENOTDIR, errno.ELOOP):
+                return {"ok": False, "reason": "directory_missing"}
+            raise
+        try:
+            info = os.fstat(fd)
+        except BaseException:
+            os.close(fd)
+            raise
+        snapshot = _Snapshot(ok=True, path=real, dev=info.st_dev, ino=info.st_ino, fd=fd)
+        weakref.finalize(snapshot, os.close, fd)
+        return snapshot
     except OSError:
         return {"ok": False, "reason": "cwd_unavailable"}
 
@@ -145,7 +174,15 @@ def _startup(snapshot: dict, protected: list[str], within) -> dict:
         same_place = os.path.realpath(path) == path and os.path.isdir(path)
     except OSError:
         return _result("startup_cwd", "invalidated", "directory_missing")
-    if not same_place or (info.st_dev, info.st_ino) != (snapshot["dev"], snapshot["ino"]):
+    expected = (snapshot["dev"], snapshot["ino"])
+    if snapshot.get("fd") is not None:
+        # The held descriptor is the original directory itself, even after it was deleted or renamed.
+        try:
+            held = os.fstat(snapshot["fd"])
+        except OSError:
+            return _result("startup_cwd", "invalidated", "directory_replaced")  # identity cannot be confirmed: fail closed
+        expected = (held.st_dev, held.st_ino)
+    if not same_place or (info.st_dev, info.st_ino) != expected:
         return _result("startup_cwd", "invalidated", "directory_replaced")
     problem = default_root_problem(path, protected, within)
     if problem:
