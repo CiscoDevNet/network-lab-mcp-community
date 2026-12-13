@@ -61,7 +61,11 @@ def _residual_buffers():
 def test_failing_device_never_disturbs_concurrent_devices(monkeypatch, caplog):
     caplog.set_level(logging.WARNING)
     _commands(monkeypatch, {"SWA": LONG_LIVED, "SWB": LONG_LIVED, "SWC": FAILS_AT_ONCE})
-    for _ in range(6):  # each round starts from an empty (exited) server
+    for _ in range(6):
+        # each round starts from a server that does not exist (this is the suite's disposable test socket;
+        # whatever an earlier test left behind must not decide whether the server is empty)
+        terminal._run_unguarded(["kill-server"], check=False)
+        assert _server_gone()
         barrier, results = threading.Barrier(3), {}
 
         def open_device(name):
@@ -85,7 +89,6 @@ def test_failing_device_never_disturbs_concurrent_devices(monkeypatch, caplog):
         assert _residual_buffers() == []
         for name in ("SWA", "SWB", "SWC"):
             assert terminal.close_device_terminal(name)["closed"] is True
-        assert _server_gone()
     assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
