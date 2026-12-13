@@ -219,7 +219,9 @@ def test_failed_connection_cleanup_remains_correct(isolated_logs, monkeypatch):
     must not leave a broken session/log state; close_device_terminal()
     still cleanly reports closed=True."""
     monkeypatch.setattr(terminal, "_build_transport_command", lambda config, **kw: ("ssh", ["false"]))
-    with pytest.raises(terminal.TerminalError, match="exit status 1"):
+    # tmux may not have collected the exit when it is asked (the status then stays empty and the
+    # message says "unknown", see test_pane_exit_description_*): either way the open fails cleanly.
+    with pytest.raises(terminal.TerminalError, match=r"\(exit status (1|unknown)\)"):
         terminal.open_device_terminal("R9", {"transport": "ssh", "address": "192.0.2.1"})
 
     log_dir = isolated_logs / "R9"

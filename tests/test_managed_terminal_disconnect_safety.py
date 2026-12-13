@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import shlex
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -52,10 +53,14 @@ def _transport(monkeypatch, tmp_path, body: str) -> Path:
     """Install a dummy transport (a script file, never inline `bash -c`
     text, so its source is never echoed into the pane). The script writes
     `<tmp>/transport.done` from an EXIT trap (so any exit status works), so a test can tell
-    that the transport has really finished."""
+    that the transport has really finished; the exit status it ended with is
+    recorded first, in `transport.status`."""
     done = tmp_path / "transport.done"
     script = tmp_path / "transport.sh"
-    script.write_text(f"#!/usr/bin/env bash\ntrap ': > {shlex.quote(str(done))}' EXIT\n{body}\n")
+    status = done.with_name("transport.status")
+    script.write_text(
+        f"#!/usr/bin/env bash\ntrap 'echo $? > {shlex.quote(str(status))}; : > {shlex.quote(str(done))}' EXIT\n{body}\n"
+    )
     script.chmod(0o755)
     monkeypatch.setattr(terminal, "_build_transport_command", lambda config, **kw: ("ssh", ["bash", str(script)]))
     return done
@@ -169,6 +174,41 @@ def _dead_status(pane_id: str) -> tuple[str, str]:
     return status, signal
 
 
+def _settled_dead_status(pane_id: str, timeout: float = 3.0) -> tuple[str, str]:
+    """(status, signal) as tmux reports it for a dead pane, waiting briefly for it.
+
+    A pane counts as dead as soon as its terminal closes, which can be before tmux
+    has collected the child's exit. tmux 3.4 sometimes never does: the child stays
+    an unreaped zombie of the tmux server and the status stays empty (reproduced with
+    plain tmux, no part of this project involved). The status is then reported as
+    ("", "")."""
+    deadline = time.monotonic() + timeout
+    while True:
+        reported = _dead_status(pane_id)
+        if reported != ("", "") or time.monotonic() >= deadline:
+            return reported
+        time.sleep(0.05)
+
+
+def _process_has_ended(pid: str) -> bool:
+    """True when `pid` is gone or only an unreaped zombie (no code left to run)."""
+    state = subprocess.run(["ps", "-o", "stat=", "-p", pid], capture_output=True, text=True).stdout.strip()
+    return state == "" or state.startswith("Z")
+
+
+def _assert_dead_status(pane_id: str, expected: "str | tuple[str, ...]") -> None:
+    """A dead pane never reports an exit status other than the expected one. When tmux
+    withholds the status (see _settled_dead_status) the pane's process must at least
+    have ended, so nothing can be listening for input."""
+    wanted = (expected,) if isinstance(expected, str) else expected
+    status, signal = _settled_dead_status(pane_id)
+    if (status, signal) == ("", ""):
+        pid = terminal._run(["display-message", "-p", "-t", pane_id, "#{pane_pid}"]).stdout.strip()
+        assert _process_has_ended(pid)
+        return
+    assert status in wanted and signal == ""
+
+
 def _assert_dead_pane_is_inert(pane_id: str, tmp_path: Path):
     """send-keys and paste-buffer to a dead pane: whatever tmux returns, the
     canary command must not be executed by anything."""
@@ -194,7 +234,7 @@ def test_gate_eof_leaves_no_shell(tmp_path):
     try:
         terminal._run(["send-keys", "-t", pane, "C-d"])  # EOF on the gate's read
         _wait_for(lambda: _pane_dead(pane), what="gate EOF exit")
-        assert _dead_status(pane)[0] == "1"
+        _assert_dead_status(pane, "1")
         _assert_dead_pane_is_inert(pane, tmp_path)
     finally:
         _cleanup_raw(session)
@@ -215,7 +255,7 @@ def test_gate_without_a_command_exits_immediately(tmp_path):
     session, pane = _raw_wrapper_session("noargs")
     try:
         _wait_for(lambda: _pane_dead(pane), what="exit without command")
-        assert _dead_status(pane)[0] == "2"
+        _assert_dead_status(pane, "2")
         _assert_dead_pane_is_inert(pane, tmp_path)
     finally:
         _cleanup_raw(session)
@@ -226,7 +266,7 @@ def test_exec_of_a_missing_transport_leaves_no_shell(tmp_path):
     try:
         terminal._run(["send-keys", "-t", pane, "--", "Enter"])  # release the gate
         _wait_for(lambda: _pane_dead(pane), what="exec failure exit")
-        assert _dead_status(pane)[0] in ("126", "127")
+        _assert_dead_status(pane, ("126", "127"))
         _assert_dead_pane_is_inert(pane, tmp_path)
     finally:
         _cleanup_raw(session)
@@ -239,7 +279,12 @@ def test_exited_transport_pane_has_no_process_and_input_never_runs(monkeypatch, 
     session = terminal.derive_production_session_name(DEVICE)
     pane = terminal._run(["list-panes", "-t", session, "-F", "#{pane_id}"]).stdout.strip()
     _wait_for(lambda: _pane_dead(pane), what="dead pane")
-    assert _dead_status(pane) == ("7", "")
+    # the transport itself ended with 7 (its own record, independent of tmux) ...
+    assert done.with_name("transport.status").read_text().strip() == "7"
+    # ... and the dead pane never reports anything else, nor has a live process behind it
+    _assert_dead_status(pane, "7")
+    pid = terminal._run(["display-message", "-p", "-t", pane, "#{pane_pid}"]).stdout.strip()
+    assert _process_has_ended(pid)
     _assert_dead_pane_is_inert(pane, tmp_path)
 
 
@@ -566,3 +611,59 @@ def test_nested_jump_shell_with_exec_leaves_nothing_behind(monkeypatch, tmp_path
     connection so the jump-host shell is replaced by it."""
     _nested_setup(monkeypatch, tmp_path, "exec ")
     assert not _send_canary(tmp_path).exists()
+
+
+# ---- negative controls for the dead-pane status helpers ----
+
+
+def test_dead_status_helper_rejects_a_wrong_status_and_a_live_process(monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "_dead_status", lambda pane: ("3", ""))
+    with pytest.raises(AssertionError):
+        _assert_dead_status("%0", "7")
+    monkeypatch.setattr(sys.modules[__name__], "_dead_status", lambda pane: ("7", "SIGKILL"))
+    with pytest.raises(AssertionError):
+        _assert_dead_status("%0", "7")
+    # status withheld by tmux and the pane's process still alive: not acceptable
+    monkeypatch.setattr(sys.modules[__name__], "_dead_status", lambda pane: ("", ""))
+    live = subprocess.Popen(["sleep", "30"])
+    try:
+        real_run = terminal._run
+        monkeypatch.setattr(
+            terminal, "_run",
+            lambda args, **kw: subprocess.CompletedProcess(args, 0, stdout=f"{live.pid}\n", stderr="")
+            if args[:1] == ["display-message"] else real_run(args, **kw),
+        )
+        with pytest.raises(AssertionError):
+            _assert_dead_status("%0", "7")
+    finally:
+        live.kill()
+        live.wait()
+
+
+def test_process_has_ended_tells_live_zombie_and_gone_apart():
+    live = subprocess.Popen(["sleep", "30"])
+    zombie = subprocess.Popen(["true"])
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not _process_has_ended(str(zombie.pid)):
+            time.sleep(0.02)
+        assert _process_has_ended(str(zombie.pid))  # exited, not yet waited for: a zombie
+        assert not _process_has_ended(str(live.pid))
+    finally:
+        live.kill()
+        live.wait()
+        zombie.wait()
+    assert _process_has_ended(str(zombie.pid))  # reaped: gone
+
+
+@pytest.mark.parametrize("reported,description", [
+    ("1|", "exit status 1"),
+    ("0|", "exit status 0"),
+    ("|9", "signal 9"),
+    ("|", "exit status unknown"),  # tmux has not collected the exit (see _settled_dead_status)
+])
+def test_pane_exit_description_reports_exactly_what_tmux_reports(monkeypatch, reported, description):
+    monkeypatch.setattr(
+        terminal, "_run", lambda args, **kw: subprocess.CompletedProcess(args, 0, stdout=reported + "\n", stderr="")
+    )
+    assert terminal._pane_exit_description("any-session") == description
