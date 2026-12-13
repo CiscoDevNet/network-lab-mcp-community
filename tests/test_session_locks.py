@@ -42,7 +42,9 @@ def hold(path: str, seconds: float = 30) -> subprocess.Popen:
 @pytest.fixture
 def base(tmp_path, monkeypatch):
     short = Path(os.environ["TMUX_TMPDIR"]) / f"lk-{tmp_path.name[-8:]}"
-    short.mkdir()
+    # An explicit mode: a bare mkdir() gives 0775 under umask 0002, which the lock location check refuses.
+    short.mkdir(mode=0o700)
+    short.chmod(0o700)
     monkeypatch.setenv("TMUX_TMPDIR", str(short))
     return short
 

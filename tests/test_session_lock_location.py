@@ -17,10 +17,19 @@ import pytest
 from network_lab_mcp import diagnostics, session_locks
 
 
+def private_directory(path: Path) -> Path:
+    """Create a directory that is safe as a lock location ancestor whatever the umask is.
+
+    A bare mkdir() asks for 0777 and the umask decides the rest (0775 under the common
+    umask 0002), which the lock location check correctly refuses as modifiable by others."""
+    path.mkdir(mode=0o700)
+    path.chmod(0o700)
+    return path
+
+
 @pytest.fixture
 def base(tmp_path, monkeypatch):
-    short = Path(os.environ["TMUX_TMPDIR"]) / f"loc-{tmp_path.name[-8:]}"
-    short.mkdir()
+    short = private_directory(Path(os.environ["TMUX_TMPDIR"]) / f"loc-{tmp_path.name[-8:]}")
     monkeypatch.setenv("TMUX_TMPDIR", str(short))
     return short
 
@@ -59,8 +68,7 @@ def test_macos_var_and_private_var_are_one_identity_and_are_accepted():
 
 
 def test_a_symlinked_parent_is_judged_by_where_it_leads(base, tmp_path):
-    real = base / "real"
-    real.mkdir()
+    real = private_directory(base / "real")
     link = base / "link"
     os.symlink(real, link)
     assert session_locks.inspect_lock_location({"TMUX_TMPDIR": str(link)}).state == "absent"
@@ -240,7 +248,7 @@ def test_many_processes_taking_the_first_lock_of_a_new_directory_all_succeed(bas
     )
     for round_ in range(4):
         env = {**os.environ, "TMUX_TMPDIR": str(base / f"round{round_}")}
-        (base / f"round{round_}").mkdir()
+        private_directory(base / f"round{round_}")
         at = str(time.time() + 1.0)
         procs = [
             subprocess.Popen([sys.executable, "-c", code, at], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
