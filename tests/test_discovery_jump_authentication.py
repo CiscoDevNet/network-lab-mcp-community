@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 
 from network_lab_mcp import discovery, terminal
+from tests import authentication_observer as observer
 
 JUMP, TARGET = "192.0.2.10", "192.0.2.11"
 XR_PROMPT = "RP/0/RP0/CPU0:R1#"
@@ -36,7 +37,7 @@ def _iso(tmp_path, monkeypatch):
 
 def _fake(tmp_path, monkeypatch, body):
     path = tmp_path / "fake_ssh.sh"
-    path.write_text("#!/usr/bin/env bash\nstty -echo\n" + body)
+    path.write_text("#!/usr/bin/env bash\n" + observer.RECEIVER_HEADER + body)
     path.chmod(0o755)
     monkeypatch.setattr(terminal, "_build_transport_command", lambda c, **k: ("ssh", ["bash", str(path)]))
     return tmp_path / "got.txt"
@@ -107,26 +108,26 @@ def test_target_reprompt_fails_closed_single_send(tmp_path, monkeypatch):
     "jump-user@alias-host's password: ", "other@192.0.2.10's password: ", "Password: ",
     "target-user@192.0.2.99's password: "])
 def test_unattributable_prompt_sends_nothing(tmp_path, monkeypatch, prompt):
-    got = _fake(tmp_path, monkeypatch, f'printf "{prompt}"\n' + _rec(tmp_path, "x") + "sleep 5\n")
+    _fake(tmp_path, monkeypatch, f'printf "{prompt}"\n' + observer.receive(tmp_path) + "sleep 5\n")
     with pytest.raises(Exception):
         discovery._login("R1", _cfg())
-    assert not got.exists()
+    assert observer.received(tmp_path) == []  # EOF while the pane is torn down is not input
 
 
 def test_order_anomaly_target_prompt_first_never_gets_jump_password(tmp_path, monkeypatch):
-    got = _fake(tmp_path, monkeypatch,
-                _p("target-user", TARGET) + _rec(tmp_path, "first") + _p("jump-user", JUMP)
-                + _rec(tmp_path, "second") + "sleep 5\n")
+    _fake(tmp_path, monkeypatch,
+          _p("target-user", TARGET) + observer.receive(tmp_path, "first") + _p("jump-user", JUMP)
+          + observer.receive(tmp_path, "second") + "sleep 5\n")
     with pytest.raises(Exception):
         discovery._login("R1", _cfg())
-    assert "JUMP-SENTINEL" not in (got.read_text() if got.exists() else "")
+    assert b"JUMP-SENTINEL" not in b"".join(data for _, _, data in observer.received(tmp_path))
 
 
 def test_no_jump_password_configured_still_fails_closed(tmp_path, monkeypatch):
-    got = _fake(tmp_path, monkeypatch, _p("jump-user", JUMP) + _rec(tmp_path, "x") + "sleep 5\n")
+    _fake(tmp_path, monkeypatch, _p("jump-user", JUMP) + observer.receive(tmp_path) + "sleep 5\n")
     with pytest.raises(Exception, match="jump"):
         discovery._login("R1", _cfg(jump_pw=None))
-    assert not got.exists()
+    assert observer.received(tmp_path) == []
 
 
 def test_connection_closed_before_prompt(tmp_path, monkeypatch):

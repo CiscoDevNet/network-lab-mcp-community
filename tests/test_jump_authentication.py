@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 from network_lab_mcp import terminal
+from tests import authentication_observer as observer
 
 JUMP, TARGET = "192.0.2.10", "192.0.2.11"
 
@@ -32,7 +33,7 @@ def _iso(tmp_path, monkeypatch):
 
 def _fake(tmp_path, monkeypatch, body):
     path = tmp_path / "fake_ssh.sh"
-    path.write_text("#!/usr/bin/env bash\nstty -echo\n" + body)
+    path.write_text("#!/usr/bin/env bash\n" + observer.RECEIVER_HEADER + body)
     path.chmod(0o755)
     monkeypatch.setattr(terminal, "_build_transport_command", lambda c, **k: ("ssh", ["bash", str(path)]))
     return tmp_path / "got.txt"
@@ -78,35 +79,43 @@ def test_jump_reprompt_fails_closed_without_second_send(tmp_path, monkeypatch):
     "Password: ",                              # no hop identity at all
 ])
 def test_unattributable_prompt_sends_nothing(tmp_path, monkeypatch, prompt):
-    got = _fake(tmp_path, monkeypatch, f'printf "{prompt}"\nread a; echo $a >> {tmp_path}/got.txt\nsleep 5\n')
+    _fake(tmp_path, monkeypatch, f'printf "{prompt}"\n' + observer.receive(tmp_path) + "sleep 5\n")
+    sent = observer.SendRecorder(terminal, monkeypatch)
     with pytest.raises(terminal.TerminalError, match="cannot safely complete authentication"):
         terminal.open_device_terminal("PJ", _cfg())
-    assert not got.exists()
+    # Sending side: nothing typed into the pane. Receiving side: nothing arrived (EOF is not input).
+    assert sent.calls == []
+    assert observer.received(tmp_path) == []
 
 
 def test_same_user_and_host_on_both_hops_is_ambiguous(tmp_path, monkeypatch):
     cfg = _cfg()
     cfg["jump_host_config"].update(address=TARGET, username="target-user")
-    got = _fake(tmp_path, monkeypatch, _prompt("target-user", TARGET) + f"read a; echo $a >> {tmp_path}/got.txt\nsleep 5\n")
+    _fake(tmp_path, monkeypatch, _prompt("target-user", TARGET) + observer.receive(tmp_path) + "sleep 5\n")
+    sent = observer.SendRecorder(terminal, monkeypatch)
     with pytest.raises(terminal.TerminalError, match="cannot safely"):
         terminal.open_device_terminal("PJ", cfg)
-    assert not got.exists()
+    assert sent.calls == []
+    assert observer.received(tmp_path) == []
 
 
 def test_jump_prompt_without_jump_password_fails_closed(tmp_path, monkeypatch):
-    got = _fake(tmp_path, monkeypatch, _prompt("jump-user", JUMP) + f"read a; echo $a >> {tmp_path}/got.txt\nsleep 5\n")
+    _fake(tmp_path, monkeypatch, _prompt("jump-user", JUMP) + observer.receive(tmp_path) + "sleep 5\n")
+    sent = observer.SendRecorder(terminal, monkeypatch)
     with pytest.raises(terminal.TerminalError, match="jump-host password prompt"):
         terminal.open_device_terminal("PJ", _cfg(jump_password=None))
-    assert not got.exists()
+    assert sent.calls == []
+    assert observer.received(tmp_path) == []
 
 
 def test_target_password_never_sent_to_jump_prompt(tmp_path, monkeypatch):
-    got = _fake(tmp_path, monkeypatch, _prompt("jump-user", JUMP) + f"read a; echo $a >> {tmp_path}/got.txt\nsleep 5\n")
+    _fake(tmp_path, monkeypatch, _prompt("jump-user", JUMP) + observer.receive(tmp_path, "jump") + "sleep 5\n")
     try:
         terminal.open_device_terminal("PJ", _cfg())
     except terminal.TerminalError:
         pass
-    assert "TARGET-SENTINEL" not in (got.read_text() if got.exists() else "")
+    # the jump prompt received exactly the jump password and never the target's
+    assert observer.received(tmp_path) == [("jump", "line", b"JUMP-SENTINEL")]
 
 
 def test_state_change_before_send_aborts(monkeypatch):
