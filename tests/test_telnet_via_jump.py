@@ -90,6 +90,12 @@ print("\\nConnection closed by foreign host.")
 
 
 class DeviceServer:
+    """Dummy Telnet device. close() stops and verifies its own threads: closing
+    a listening socket from another thread does not reliably wake a blocked
+    accept() on Linux, and the stale listener would keep accepting."""
+
+    _JOIN_TIMEOUT_SECONDS = 5.0
+
     def __init__(self, behavior="normal"):
         self.behavior = behavior
         self.sock = socket.socket()
@@ -98,16 +104,33 @@ class DeviceServer:
         self.port = self.sock.getsockname()[1]
         self.creds: list[tuple[str, str]] = []
         self.connections = 0
-        threading.Thread(target=self._serve, daemon=True).start()
+        self._lock = threading.Lock()
+        self._closing = threading.Event()
+        self._clients: set[socket.socket] = set()
+        self.handler_threads: list[threading.Thread] = []
+        # daemon only as a backstop for interpreter exit; close() verifies the end
+        self.accept_thread = threading.Thread(
+            target=self._serve, name=f"device-server-accept-{self.port}", daemon=True
+        )
+        self.accept_thread.start()
 
     def _serve(self):
-        while True:
+        while not self._closing.is_set():
             try:
                 c, _ = self.sock.accept()
             except OSError:
                 return
-            self.connections += 1
-            threading.Thread(target=self._client, args=(c,), daemon=True).start()
+            if self._closing.is_set():
+                c.close()  # the wake-up connection from close(), not a client
+                return
+            with self._lock:
+                self._clients.add(c)
+                self.connections += 1
+                handler = threading.Thread(
+                    target=self._client, args=(c,), name=f"device-server-conn-{self.port}-{self.connections}", daemon=True
+                )
+                self.handler_threads.append(handler)
+            handler.start()
 
     def _line(self, c):
         buf = b""
@@ -140,9 +163,37 @@ class DeviceServer:
             pass
         finally:
             c.close()
+            with self._lock:
+                self._clients.discard(c)
 
     def close(self):
-        self.sock.close()
+        """Idempotent. Raises RuntimeError if a server thread does not end."""
+        self._closing.set()
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)  # wakes a blocked accept() on Linux
+        except OSError:
+            pass
+        if self.accept_thread.is_alive():
+            try:  # portable wake-up for platforms where shutdown() does not
+                socket.create_connection(("127.0.0.1", self.port), timeout=1).close()
+            except OSError:
+                pass
+        deadline = time.monotonic() + self._JOIN_TIMEOUT_SECONDS
+        self.accept_thread.join(max(0.0, deadline - time.monotonic()))
+        if not self.accept_thread.is_alive():
+            self.sock.close()
+        with self._lock:
+            clients, handlers = list(self._clients), list(self.handler_threads)
+        for c in clients:
+            try:
+                c.shutdown(socket.SHUT_RDWR)  # unblocks the handler's recv()
+            except OSError:
+                pass
+        for t in handlers:
+            t.join(max(0.0, deadline - time.monotonic()))
+        stuck = [t.name for t in [self.accept_thread, *handlers] if t.is_alive()]
+        if stuck:
+            raise RuntimeError(f"DeviceServer on port {self.port} did not stop: {', '.join(stuck)}")
 
 
 def _cfg(address="192.0.2.20"):
@@ -360,6 +411,8 @@ def test_telnet_exit_reaps_tunnel_and_refuses_send(env):
     # reconnect works and sends credentials again only because it is a new session
     terminal.open_device_terminal("LegacyRouter", _cfg())
     assert len(env.dev.creds) == 2
+    # one login per connection, each with the exact configured credentials
+    assert env.dev.creds == [(DEV_USER, DEV_PW)] * 2 and env.dev.connections == 2
 
 
 def test_reuse_after_restart_does_not_resend_credentials(env):

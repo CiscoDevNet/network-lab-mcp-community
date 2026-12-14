@@ -86,22 +86,22 @@ def test_ios_style_login_also_supports_jump(tmp_path, monkeypatch):
 
 
 def test_jump_reprompt_fails_closed_single_send(tmp_path, monkeypatch):
-    got = _fake(tmp_path, monkeypatch,
-                _p("jump-user", JUMP) + _rec(tmp_path, "n1") + 'echo; echo "Permission denied, please try again."\n'
-                + _p("jump-user", JUMP) + _rec(tmp_path, "n2") + "sleep 5\n")
+    _fake(tmp_path, monkeypatch,
+          _p("jump-user", JUMP) + observer.receive(tmp_path, "n1") + 'echo; echo "Permission denied, please try again."\n'
+          + _p("jump-user", JUMP) + observer.receive(tmp_path, "n2") + "sleep 5\n")
     with pytest.raises(Exception, match="jump host authentication failed"):
         discovery._login("R1", _cfg())
-    assert got.read_text().split() == ["n1=JUMP-SENTINEL"]
+    assert observer.received(tmp_path) == [("n1", "line", b"JUMP-SENTINEL")]  # EOF at teardown is not a second send
 
 
 def test_target_reprompt_fails_closed_single_send(tmp_path, monkeypatch):
-    got = _fake(tmp_path, monkeypatch,
-                _p("jump-user", JUMP) + _rec(tmp_path, "jump") + _p("target-user", TARGET) + _rec(tmp_path, "t1")
-                + 'echo; echo "Permission denied, please try again."\n' + _p("target-user", TARGET)
-                + _rec(tmp_path, "t2") + "sleep 5\n")
+    _fake(tmp_path, monkeypatch,
+          _p("jump-user", JUMP) + observer.receive(tmp_path, "jump") + _p("target-user", TARGET)
+          + observer.receive(tmp_path, "t1") + 'echo; echo "Permission denied, please try again."\n'
+          + _p("target-user", TARGET) + observer.receive(tmp_path, "t2") + "sleep 5\n")
     with pytest.raises(Exception):
         discovery._login("R1", _cfg())
-    assert got.read_text().split() == ["jump=JUMP-SENTINEL", "t1=TARGET-SENTINEL"]
+    assert observer.received(tmp_path) == [("jump", "line", b"JUMP-SENTINEL"), ("t1", "line", b"TARGET-SENTINEL")]
 
 
 @pytest.mark.parametrize("prompt", [

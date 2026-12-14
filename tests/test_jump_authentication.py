@@ -63,13 +63,17 @@ def test_keyboard_interactive_prompt_format(tmp_path, monkeypatch):
 
 
 def test_jump_reprompt_fails_closed_without_second_send(tmp_path, monkeypatch):
-    got = _fake(tmp_path, monkeypatch,
-                _prompt("jump-user", JUMP) + f"read a; echo n=$a >> {tmp_path}/got.txt\n"
-                + 'echo; echo "Permission denied, please try again."\n' + _prompt("jump-user", JUMP)
-                + f"read b; echo second=$b >> {tmp_path}/got.txt\nsleep 5\n")
+    _fake(tmp_path, monkeypatch,
+          _prompt("jump-user", JUMP) + observer.receive(tmp_path, "first")
+          + 'echo; echo "Permission denied, please try again."\n' + _prompt("jump-user", JUMP)
+          + observer.receive(tmp_path, "second") + "sleep 5\n")
+    sent = observer.SendRecorder(terminal, monkeypatch)
     with pytest.raises(terminal.TerminalError, match="jump host authentication failed"):
         terminal.open_device_terminal("PJ", _cfg())
-    assert got.read_text().split() == ["n=JUMP-SENTINEL"]
+    # Receiving side: only the first prompt got input (EOF at pane teardown is not a second send).
+    assert observer.received(tmp_path) == [("first", "line", b"JUMP-SENTINEL")]
+    # Sending side: exactly one credential was typed.
+    assert sent.calls.count("load-buffer") == 1
     assert "PJ" not in {s["device"] for s in terminal.list_device_sessions()}
 
 
