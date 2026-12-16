@@ -18,6 +18,9 @@ in test_lab_loading_and_privacy.py and test_grammar.py."""
 
 from __future__ import annotations
 
+import shlex
+import sys
+
 from network_lab_mcp import lab
 from network_lab_mcp.cli import config as cfgmod
 from network_lab_mcp.cli import main as climain
@@ -271,7 +274,7 @@ def test_scenario_edit_with_fake_editor_then_show_scopes(lab_root, monkeypatch, 
         "data['description'] = 'edited via fake editor'\n"
         "yaml.safe_dump(data, open(path, 'w'))\n"
     )
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{shlex.quote(sys.executable)} {script}")  # the script imports yaml
     session = cfgmod.CliSession(lab_root)
     session.enter_configure()
     session.enter_scenario_definition("failover_test")

@@ -8,6 +8,8 @@ the committed-file serializer, or other definitions' edit text changes."""
 from __future__ import annotations
 
 import copy
+import shlex
+import sys
 
 import pytest
 import yaml
@@ -127,7 +129,7 @@ def _session(root, *cmds):
 
 def _use_editor(monkeypatch, fake_editor, body):
     monkeypatch.delenv("VISUAL", raising=False)
-    monkeypatch.setenv("EDITOR", f"python3 {fake_editor(body)}")
+    monkeypatch.setenv("EDITOR", f"{shlex.quote(sys.executable)} {fake_editor(body)}")
 
 
 @pytest.fixture()

@@ -8,6 +8,8 @@ session so this suite never depends on one."""
 
 from __future__ import annotations
 
+import shlex
+import sys
 import tempfile
 
 import pytest
@@ -157,7 +159,7 @@ def test_unicode_entered_in_editor_survives_validation(monkeypatch, fake_editor)
         "with open(path, 'w', encoding='utf-8') as handle:\n"
         "    yaml.safe_dump(data, handle, allow_unicode=True)\n"
     )
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{shlex.quote(sys.executable)} {script}")  # the script imports yaml
     result = editor.edit_yaml_candidate({"name": "original", "description": ""})
     assert result == {"name": "original", "description": "日本語テスト café 🚀"}
 

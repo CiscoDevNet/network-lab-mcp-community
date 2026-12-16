@@ -18,12 +18,18 @@ home for that behavior, the `running` mode methods
 
 from __future__ import annotations
 
+import shlex
+import sys
+
 import pytest
 
 from network_lab_mcp import lab
 from network_lab_mcp.cli import config as cfgmod
 from network_lab_mcp.cli import editor
 from network_lab_mcp.cli import main as climain
+
+# The editor scripts import yaml: run them with the interpreter running the tests, not whatever "python3" the PATH offers.
+_PYTHON = shlex.quote(sys.executable)
 
 
 # ---- candidate initialization: running-config and definition are independent ----
@@ -871,7 +877,7 @@ def test_edit_topology_end_to_end_with_fake_editor(lab_root, monkeypatch, fake_e
         "data['description'] = 'edited via fake editor'\n"
         "yaml.safe_dump(data, open(path, 'w'))\n"
     )
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{_PYTHON} {script}")
     session = cfgmod.CliSession(lab_root)
     session.enter_configure()
     session.apply_topology_definition_plan(session.plan_topology_definition("sample_lab"))
@@ -892,7 +898,7 @@ def test_edit_topology_unicode_survives_commit_and_reopen(lab_root, monkeypatch,
         "with open(path, 'w', encoding='utf-8') as handle:\n"
         "    yaml.safe_dump(data, handle, allow_unicode=True)\n"
     )
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{_PYTHON} {script}")
     session = cfgmod.CliSession(lab_root)
     session.enter_configure()
     session.apply_topology_definition_plan(session.plan_topology_definition("sample_lab"))
@@ -912,7 +918,7 @@ def test_edit_topology_unicode_survives_commit_and_reopen(lab_root, monkeypatch,
         "assert '20フローによるトラフィック経路確認' in raw, raw\n"
         "assert '\\\\u30D5' not in raw, raw\n"
     )
-    monkeypatch.setenv("EDITOR", f"python3 {reopen_script}")
+    monkeypatch.setenv("EDITOR", f"{_PYTHON} {reopen_script}")
     session2 = cfgmod.CliSession(lab_root)
     session2.enter_configure()
     session2.apply_topology_definition_plan(session2.plan_topology_definition("sample_lab"))
@@ -933,7 +939,7 @@ def test_edit_scenario_end_to_end_with_fake_editor(lab_root, monkeypatch, fake_e
         "data['objectives'] = ['edited']\n"
         "yaml.safe_dump(data, open(path, 'w'))\n"
     )
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{_PYTHON} {script}")
     session = cfgmod.CliSession(lab_root)
     session.enter_configure()
     session.enter_scenario_definition("failover_test")
@@ -948,7 +954,7 @@ def test_edit_reference_end_to_end_with_fake_editor(lab_root, monkeypatch, fake_
         "data['guidance'] = ['edited']\n"
         "yaml.safe_dump(data, open(path, 'w'))\n"
     )
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{_PYTHON} {script}")
     session = cfgmod.CliSession(lab_root)
     session.enter_configure()
     session.enter_reference_definition("sr_mpls")
@@ -958,7 +964,7 @@ def test_edit_reference_end_to_end_with_fake_editor(lab_root, monkeypatch, fake_
 
 def test_edit_with_invalid_yaml_leaves_candidate_unchanged(lab_root, monkeypatch, fake_editor, capsys):
     script = fake_editor("open(path, 'w').write('not: [valid\\n')")
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{_PYTHON} {script}")
     session = cfgmod.CliSession(lab_root)
     session.enter_configure()
     session.apply_topology_definition_plan(session.plan_topology_definition("sample_lab"))
@@ -970,7 +976,7 @@ def test_edit_with_invalid_yaml_leaves_candidate_unchanged(lab_root, monkeypatch
 
 def test_edit_with_nonzero_exit_leaves_candidate_unchanged(lab_root, monkeypatch, fake_editor):
     script = fake_editor("open(path, 'w').write('description: should-not-apply\\n')\nsys.exit(1)")
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{_PYTHON} {script}")
     session = cfgmod.CliSession(lab_root)
     session.enter_configure()
     session.apply_topology_definition_plan(session.plan_topology_definition("sample_lab"))
@@ -981,7 +987,7 @@ def test_edit_with_nonzero_exit_leaves_candidate_unchanged(lab_root, monkeypatch
 
 def test_edit_semantic_no_change_does_not_mark_dirty(lab_root, monkeypatch, fake_editor):
     script = fake_editor("pass  # save without changing anything")
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{_PYTHON} {script}")
     session = cfgmod.CliSession(lab_root)
     session.enter_configure()
     session.apply_topology_definition_plan(session.plan_topology_definition("sample_lab"))
