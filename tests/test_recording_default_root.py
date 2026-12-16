@@ -220,11 +220,31 @@ def test_a_directory_deleted_and_recreated_is_never_taken_for_the_original(tmp_p
     _startup_info(monkeypatch, snap)
     held = os.fstat(snap["fd"])
     w.rmdir()
-    assert os.fstat(snap["fd"]).st_nlink == 0  # still the original object, now unlinked
+    # What a file system reports for the link count of a removed directory differs between systems, so only the
+    # identity is compared: the descriptor still refers to the original directory and the path no longer does.
+    assert not os.path.exists(w)
+    still = os.fstat(snap["fd"])
+    assert (still.st_dev, still.st_ino) == (held.st_dev, held.st_ino)
     w.mkdir()
     new = os.stat(w)
     assert (new.st_dev, new.st_ino) != (held.st_dev, held.st_ino)
     assert recording.root_info()["reason"] == "directory_replaced"
+
+
+def test_the_identity_comes_from_the_held_descriptor_not_from_the_recorded_numbers(tmp_path, monkeypatch):
+    """Inode numbers can be handed out again on some file systems; this one may not, so the reuse is simulated: the
+    recorded numbers are made equal to those of the directory now at the path, as if the original's number had been
+    reused. The original directory is still held, so the replacement must be refused anyway."""
+    w = tmp_path / "w"
+    w.mkdir()
+    snap = recording_roots.capture(str(w))
+    w.rmdir()
+    w.mkdir()
+    new = os.stat(w)
+    snap["dev"], snap["ino"] = new.st_dev, new.st_ino  # the recorded numbers now match the impostor
+    assert _startup_info(monkeypatch, snap)["reason"] == "directory_replaced"
+    fdless = {k: v for k, v in snap.items() if k != "fd"}
+    assert _startup_info(monkeypatch, fdless)["status"] == "valid"  # only the held descriptor tells them apart
 
 
 def test_a_symbolic_link_put_at_the_startup_path_invalidates_it(tmp_path, monkeypatch):
