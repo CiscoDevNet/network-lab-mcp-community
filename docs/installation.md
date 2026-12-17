@@ -181,7 +181,7 @@ Things to know:
   in a bin directory (by default `~/.local/bin` for both). Neither replaces a command it does not own. When both
   target the same directory, whichever was installed first keeps the name: `install.sh` reports the conflict and
   exits 3, and `pipx` (checked with pipx 1.21.1; other versions may differ) prints a warning that it left the existing
-  file in place and still exits 0, so read its message. A *dangling* symlink is replaced by pipx. Only an explicit `pipx install --force` replaces command links that already exist, including a checkout's: the checkout and its data are untouched and its absolute commands keep working, but the bare names then run the pipx copy. The ordinary pipx operations do not do this: with a checkout's links in the shared bin directory, `pipx install`, `pipx upgrade`, `pipx reinstall` and `pipx uninstall` (pipx 1.21.1, tested without `--force`) all left the checkout's links alone, the first three with a warning, and kept every user's data. This is pipx's own behavior and only happens when you ask for it; avoid `--force` when both share a bin directory, or give pipx its own `PIPX_BIN_DIR`. Installation success and
+  file in place and still exits 0, so read its message. A *dangling* symlink is replaced by pipx. Only an explicit `pipx install --force` replaces command links that already exist, including a checkout's: the checkout and its data are untouched and its absolute commands keep working, but the bare names then run the pipx copy. The ordinary pipx operations do not do this: with a checkout's links in the shared bin directory, `pipx install`, `pipx upgrade`, `pipx reinstall` and `pipx uninstall` (pipx 1.21.1, tested without `--force`) all left the checkout's links alone, the first three with a warning, and kept every user's data. This is pipx's own behavior and only happens when you ask for it; avoid `--force` when both share a bin directory, or give pipx its own `PIPX_BIN_DIR`. Other environments and pipx versions were observed to behave differently for the ordinary operations; see "Command links after lifecycle operations" below. Installation success and
   command resolution are separate facts: always check which program a bare name runs
   (`command -v network-lab`, `network-lab doctor`) and, when it is not the one you want, run the installation's
   absolute path (printed by `./install.sh`, or `<pipx venv>/bin/network-lab`), or put its bin directory first on
@@ -189,6 +189,46 @@ Things to know:
 - **Cross-installation device exclusion is not provided.** Separate installations isolate their sessions, but nothing
   prevents two of them from driving the same physical device at the same time. Coordinate by hand; `doctor` always
   prints this as a warning.
+
+### Command links after lifecycle operations
+
+The bare commands `network-lab` and `network-lab-mcp` are links in a shared bin directory, and which installation a link
+points to can change after you install, reinstall or uninstall something else. That is separate from your data: a data
+root is never removed or rewritten by these operations, and nothing here asks you to delete one.
+
+Observed in separate verification runs (observations in those environments, not a support statement; the runs differ in
+more than the pipx version, so the version alone must not be taken as the cause; the raw logs are not part of this
+repository). This project does not define a minimum pipx version, and listing a version here does not make it a
+supported one.
+
+| Environment | Ordinary `pipx install`, `reinstall`, `uninstall` with a Source Checkout's links in the shared bin directory |
+| --- | --- |
+| macOS, pipx 1.21.1 | The checkout's links were kept. `pipx install --force` replaced the shared links. |
+| Ubuntu 24.04, pipx 1.21.5 | The checkout's links were kept. |
+| Ubuntu 22.04, pipx 1.0.0 | `install` kept the checkout's links; `reinstall` replaced them with pipx's; `uninstall` then removed them. Running `./install.sh` afterwards created the checkout's links again. |
+
+In every verified lifecycle operation the data roots of both installations were preserved.
+
+What `./install.sh` does with each command in its bin directory (it has no `--force`):
+
+| State of `<bin dir>/network-lab` and `network-lab-mcp` | `./install.sh` |
+| --- | --- |
+| Missing | Creates the link to this checkout. This is how the checkout's links are restored after another installation's uninstall removed them. |
+| A link that already resolves to this checkout's own command | Recognizes it as its own and leaves it as it is. |
+| A link owned by another installation (a pipx environment or another checkout's `.venv`) | Does not change it, prints a warning naming the owner, and exits 3. The checkout itself is installed. |
+| Anything else (a regular file, a link to somewhere unrecognized, a dangling link) | Does not change it; same warning and exit 3. |
+
+When a bare name runs the wrong installation:
+
+- Find out which one it is: `command -v network-lab`, then `network-lab doctor`, which reports a command that belongs to
+  another installation and prints the absolute path of this one.
+- Run the installation you want by its absolute path (`<checkout>/.venv/bin/network-lab`, printed by `./install.sh`, or
+  `<pipx venv>/bin/network-lab`), and give your MCP client that absolute path.
+- If you decide you no longer want the other installation's links, uninstall that installation yourself, check that the
+  links are gone, then run `./install.sh` again. Uninstalling can also remove other commands that installation provides,
+  so this is your choice and not a required step. Never remove a data root for this purpose.
+- Do not rely on `pipx install --force` (or deleting links by hand) as a routine fix: it replaces links that something
+  else owns.
 
 ## Runtime isolation, session ownership and locks
 
@@ -273,7 +313,7 @@ installation you mean.
 | Platform | Status |
 | --- | --- |
 | macOS (arm64), Python 3.13 and 3.10, tmux 3.8, pipx 1.21.1 | VERIFIED (install.sh, pipx wheel and git URL, upgrade, coexistence, MCP, full test suite) |
-| Ubuntu Linux | NOT_TESTED |
+| Ubuntu Linux | NOT_TESTED as a platform status; some lifecycle and tmux observations on Ubuntu 22.04 and 24.04 are reported above (raw evidence is not part of this repository) |
 | Windows WSL2 (Ubuntu) | NOT_TESTED |
 | Raspberry Pi (Linux) | NOT_TESTED |
 
@@ -299,6 +339,27 @@ mkdir -p "$PIPX_BIN_DIR"; export PATH="$PIPX_BIN_DIR:$PATH"
 4. Preservation: edit `~/.network-lab/lab/settings.yaml`, then `pipx upgrade` (with a higher version available), `pipx
    reinstall`, `pipx uninstall` and `pipx install` again: the data must be unchanged.
 5. Remove the throwaway `HOME` and `TMUX_TMPDIR` afterwards.
+
+## tmux version notes
+
+The minimum tmux requirement is unchanged. Where you can choose, **tmux 3.4 or later is recommended**. This is an
+operating recommendation drawn from the environments that were checked, not a guarantee that every later version is free
+of problems.
+
+What was observed (reported from the maintainers' verification runs; the raw logs and kernel messages are not part of
+this repository):
+
+- Ubuntu 22.04 with tmux 3.2a: during a stress test of concurrent session operations the tmux server once exited with
+  SIGSEGV. The system log entry matched the server's process id. The root cause inside tmux, the exact conditions, and
+  whether the problem is specific to 3.2a are not known.
+- Ubuntu 24.04 with tmux 3.4 and macOS with tmux 3.8: the corresponding tests did not show this crash. On Ubuntu 24.04
+  the kernel log was not accessible, so a kernel-level crash record was not available to look at there. "Not observed"
+  is not "cannot happen".
+- Those results come from a deliberately aggressive stress test. They say nothing about a failure rate in ordinary
+  installation, `network-lab` or MCP use, and no such rate is implied.
+
+tmux 3.2a is not declared unsupported, and this project adds no automatic retry or crash workaround. If a tmux server
+exits unexpectedly, the sessions it held are gone; open new ones.
 
 ## Limitations
 

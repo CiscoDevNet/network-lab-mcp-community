@@ -337,4 +337,11 @@ PASS/FAIL; unverified items are never reported as PASS.
 * The 500 ms lifecycle wait covers both the in-process lock and the flock; it does not change any existing terminal
   timeout. Cross-process lifecycle races that the in-process session lock cannot cover remain (Recording then fails
   closed through identity classification, never the lifecycle operation).
+* **What is detected about the source log, and what is not.** Before and while extracting a recorded span, the source
+  terminal log is checked by the identity of the file (device and inode; a missing file, a symbolic link, or a file that is not a
+  regular file is refused) and by its size not being below the recorded offsets (`SOURCE_LOG_MISSING`,
+  `SOURCE_LOG_REPLACED`, `SOURCE_LOG_TRUNCATED`). Content that was rewritten in place in the same file, or a log that
+  was truncated and then grew back to or beyond the recorded offset before the check, is not detected. The `sha256`
+  in a result describes the bytes that were saved to the destination, not the source log. Terminal Recording is not
+  tamper detection or content-integrity verification.
 * Verified on macOS (Darwin) with tmux 3.8 and Python 3.13 only; Linux is untested here.

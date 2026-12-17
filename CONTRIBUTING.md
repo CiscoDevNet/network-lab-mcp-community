@@ -54,6 +54,26 @@ against lab infrastructure that you are authorized to use:
 NETWORK_LAB_REAL_TESTS=1 python -m pytest tests/test_real_lab_iosxr.py -v --tb=line
 ```
 
+### Running tests safely
+
+- Run tests through the isolation guard (it is installed by the test configuration). For anything you run outside
+  pytest (the CLI, an MCP stdio server, a packaging or doctor check, a lifecycle script) use
+  `python tests/isolated_run.py -- COMMAND ...`. It confines `HOME`, `XDG_*`, `TMPDIR`, `TMUX_TMPDIR` and `PIPX_*` to a
+  throwaway root and removes `TMUX`, `NETWORK_LAB_HOME` and similar variables. It is a safety net, not an operating
+  system sandbox.
+- Do not use your real `HOME`, `PATH` entries, SSH configuration or agent, tmux server or pipx environment. A helper
+  script that changes things must first check its working root and that it created that root, stop on the first error
+  (including inside a pipeline), and only clean up what it owns.
+- Show that confinement and detection work with a negative control, for example a decoy executable on `PATH` that
+  leaves a per-run canary file when called, and check that the canary is absent after the fixed code runs.
+- Check the process exit code of every run. A run that did not start, was interrupted, or started with a wrong
+  environment is invalid; do not count it as a regression result.
+- For a long run, make sure the process that starts pytest has the default `SIGHUP` handling
+  (`python -c "import signal; print(signal.getsignal(signal.SIGHUP))"` should not show `SIG_IGN`, checked in the same
+  launcher path). Do not start it through `nohup`: tests that check hang-up behavior (for example the authentication
+  observer tests) fail when `SIGHUP` is inherited as ignored. On Ubuntu 24.04 that was the confirmed cause of such a
+  failure; check the actual signal settings before deciding that another failure is environmental.
+
 Please do not use `--showlocals` when tests could access real credentials, and never include credentials, private
 `access-info`, device logs, or customer data in an issue, a pull request, or a test fixture. See
 [SECURITY.md](/SECURITY.md) for the project's security boundaries.

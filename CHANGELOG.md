@@ -28,6 +28,9 @@
 - Packaged public defaults and a wheel/sdist that exclude `lab/`, `logs/`, tests and private data.
 
 ### Changed
+- Documentation and tests only: command links after pipx/Source Checkout lifecycle operations, tmux version notes, what Terminal
+  Recording does and does not detect about its source log, and safe test execution. The Recording test helper now waits for the
+  marker on its own output line (not for the echo of the typed command), and the fake-editor tests run the test interpreter.
 - **Terminal Recording works without configuration.** When `NETWORK_LAB_RECORDING_ROOTS` is unset, the working
   directory the MCP server inherited at startup is the allowed save location, if it is safe (not a home directory,
   filesystem root, shared temp or system area, or inside the checkout). A set variable still wins entirely, and an empty

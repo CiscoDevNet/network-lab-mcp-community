@@ -85,6 +85,8 @@ python -m pytest
   and similar programs unless they are wrappers inside the root (the SSH test harness builds such wrappers that force an
   isolated configuration), and the launcher discards an inherited `PYTHONPATH` (use `--pythonpath DIR` to add one). It is
   a safety net, not an OS sandbox.
+- Do not run the suite (or any hang-up test) through `nohup`, `setsid`, `disown` or a `SIGHUP`-ignoring wrapper, and check
+  the exit code of every run; see "Running tests safely" in [CONTRIBUTING.md](CONTRIBUTING.md).
 - Tests that need real devices (`tests/test_real_lab_iosxr.py`) are skipped unless `NETWORK_LAB_REAL_TESTS=1` is
   set. Set it only when the user has explicitly approved running against their lab, never by default, and never use
   `--showlocals` in that case.

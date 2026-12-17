@@ -259,7 +259,7 @@ Inside Claude Code, use `/mcp` and confirm that `network-lab` is connected. Star
 
 ### Linux installation
 
-Linux remains supported. Install Python 3.10+, Git, tmux, and OpenSSH through your distribution's package manager. Install Telnet only if your lab requires it. The example below is for a Debian/Ubuntu-style system:
+Linux remains supported. Install Python 3.10+, Git, tmux, and OpenSSH through your distribution's package manager. Install Telnet only if your lab requires it. Where you can choose, tmux 3.4 or later is recommended (see [tmux version notes](docs/installation.md#tmux-version-notes)). The example below is for a Debian/Ubuntu-style system:
 
 ```bash
 sudo apt-get update
