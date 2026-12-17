@@ -8,7 +8,7 @@ published to one, and no command in this document assumes that it is.
 
 | | Source Checkout | Package Installed |
 | --- | --- | --- |
-| What it is | A clone of this repository, installed with `./install.sh` (editable, into the checkout's own `.venv`) | A wheel or sdist built from this repository and installed with `pip` or `pipx` |
+| What it is | A clone of this repository, installed with `./install.sh` (editable, into the checkout's own `.venv`) | A regular installation from Git, a wheel or sdist using `pip` or `pipx` |
 | Lab definitions | `<checkout>/lab/` | `<data root>/lab/` |
 | Logs and state | `<checkout>/logs/` | `<data root>/state/` |
 | tmux socket | `network-lab-mcp` | `network-lab-mcp-<context id>` |
@@ -32,7 +32,7 @@ If the result is ambiguous or the input is invalid, the program stops with a mes
 location. `network-lab doctor` shows which rule applied.
 
 When you use `NETWORK_LAB_HOME`, give the **same value** in the `env` of your MCP client configuration. The MCP
-server is started by the client, not by your shell, and does not inherit your shell's environment.
+server is started by the client, so do not assume it inherits your shell's environment.
 
 ## Data root layout
 
@@ -91,6 +91,11 @@ protocol messages.
 Unknown arguments are an error. There are no `--lab`, `--tenant`, `--workspace` or `--read-only` options; the location
 is chosen only by the rules above.
 
+`run_cli.sh` remains in a Source Checkout as a compatibility launcher for existing habits. It runs
+`python3 -m network_lab_mcp.cli.main`, so it needs a `python3` that can import `network_lab_mcp` (for example with the
+checkout's `.venv` activated); a plain system `python3` cannot. `network-lab` is the recommended way to start the human
+CLI. Neither `run_cli.sh` nor `network-lab` is an MCP server.
+
 ### Doctor
 
 `network-lab doctor` reports PASS, WARN, FAIL, NOT_TESTED or NOT_APPLICABLE per check and exits 1 only if something
@@ -103,8 +108,8 @@ does not start the MCP server, so the MCP protocol is always reported NOT_TESTED
 ## Installing from a Source Checkout
 
 ```bash
-git clone <your copy of this repository> network-lab-mcp
-cd network-lab-mcp
+git clone https://github.com/CiscoDevNet/network-lab-mcp-community.git
+cd network-lab-mcp-community
 ./install.sh
 ```
 
@@ -126,11 +131,29 @@ installation, verifies that the result resolves to this checkout, initializes a 
 | 3 | Installed and initialized, but a command could not be linked or is not selected on `PATH`; the absolute paths are printed |
 
 Installation success and command exposure are reported separately. Exit 3 means the installation itself is fine.
-Adding the bin directory to `PATH` is left to you.
+Adding the bin directory to `PATH` is left to you: the installer prints an `export PATH="<bin dir>:$PATH"` line, for
+example for `~/.local/bin`, to add to your own shell configuration. Once the commands resolve on `PATH` to the intended
+installation, `network-lab` and `network-lab-mcp` can be started from any working directory; the data location does not
+depend on it. Until then, run them by their absolute paths (printed by `./install.sh`).
+
+## Installing with pipx
+
+Install pipx and Git using the appropriate instructions for your operating system. Ensure the pipx command directory is on your `PATH`; `pipx ensurepath` can add it, but it edits your shell configuration, which this project never does. If the commands are not found, use their absolute paths. After that, `network-lab` can be started from any working directory.
+
+```bash
+pipx install git+https://github.com/CiscoDevNet/network-lab-mcp-community.git
+network-lab doctor
+network-lab
+```
+
+This is a non-editable installation from Git, not an installation from PyPI. The program is installed inside the pipx-managed virtual environment; the default lab data root is `~/.network-lab/`, initialized on the first normal start. `doctor` does not initialize it. No manual clone or activation is required.
 
 ## Installing a built package
 
-A wheel built from this repository can be installed into an isolated environment with `pipx`:
+This section is for developers and release checks; a normal user installs from a Source Checkout or with `pipx` from Git
+(above). A wheel built from this repository can be installed into an isolated environment with `pipx`. Building needs the
+`build` package, which is not a dependency of Network Lab MCP and is not installed by it (for example
+`python -m pip install build` in a build environment of your own):
 
 ```bash
 python -m build            # run in a clean copy of the sources; produces dist/*.whl and dist/*.tar.gz
@@ -144,11 +167,52 @@ never contains a `lab/`, `logs/` or any private file.
 
 ## MCP client configuration
 
-Register the **absolute path** of the `network-lab-mcp` command that belongs to the installation you want. Use the
-path printed by `./install.sh` or by `network-lab doctor`, not a bare command name that another installation might
-shadow.
+Register the executable that belongs to the installation you intend to use. Neither installation method registers an MCP client automatically.
 
-If you use `NETWORK_LAB_HOME`, set the same value in the client's `env`:
+### Locate the executable
+
+| | Source Checkout | pipx |
+|---|---|---|
+| Program files | `<checkout>/src/network_lab_mcp/` | `<pipx venv>/lib/pythonX.Y/site-packages/network_lab_mcp/` |
+| Human CLI | `<checkout>/.venv/bin/network-lab` | `<pipx venv>/bin/network-lab` |
+| MCP server | `<checkout>/.venv/bin/network-lab-mcp` | `<pipx venv>/bin/network-lab-mcp` |
+| Exposed commands | `~/.local/bin/` by default (or `NETWORK_LAB_BIN_DIR`) | pipx bin directory (configurable with `PIPX_BIN_DIR`) |
+
+For pipx, `pipx list` shows where the virtual environments are kept and which commands the package exposes; use it as the basic way to locate the environment. On pipx versions that provide it, `pipx environment` gives additional detail. The location varies with pipx version and configuration; do not assume a fixed path. Inspect the actual environment and use its absolute `bin/network-lab-mcp`. Typical Linux locations include `~/.local/share/pipx/venvs/network-lab-mcp/` and `~/.local/pipx/venvs/network-lab-mcp/`.
+
+```bash
+command -v network-lab
+command -v network-lab-mcp
+network-lab doctor
+```
+
+For a single installation, after verifying that both commands resolve to it, the following registration is convenient:
+
+```bash
+claude mcp add --scope user network-lab -- "$(command -v network-lab-mcp)"
+claude mcp list
+```
+
+The path returned by `command -v` can be a symbolic link. It is not necessarily the actual virtual environment executable. To pin registration to a particular installation, especially when installations coexist, use its actual absolute executable path. For a source checkout, run from that checkout:
+
+```bash
+claude mcp add --scope user network-lab -- "$(pwd)/.venv/bin/network-lab-mcp"
+```
+
+For pipx, substitute the actual absolute path to its virtual environment's `bin/network-lab-mcp`. For Codex CLI, use `codex mcp add network-lab -- /absolute/path/to/network-lab-mcp` and `codex mcp list`. These are alternative registration examples, not commands to register the same name repeatedly. Inspect existing registrations before changing them and restart the client afterwards. Keep client approval controls enabled.
+
+**Registering both a Source Checkout and a pipx installation.** Use a different server name for each, for example
+`network-lab-src` and `network-lab-pipx`, and give each the absolute executable path of its own installation. A different
+name only separates the registrations: it does not separate data or tmux sessions. Those follow the installation (or
+`NETWORK_LAB_HOME`), and nothing stops both from driving the same device (see below). Run the matching human CLI by its
+absolute path as well, so that the CLI and the MCP server use the same data location; `network-lab doctor` shows which one a
+command belongs to.
+
+If you use `NETWORK_LAB_HOME`, set the same value for the human CLI and in the MCP client's `env`. With Claude Code,
+`claude mcp add --scope user -e NETWORK_LAB_HOME=/absolute/path/to/data-root network-lab -- /absolute/path/to/network-lab-mcp`; with Codex,
+`--env NETWORK_LAB_HOME=...` (both options appear in each client's `mcp add --help`; check your client version). The JSON
+below is the `mcpServers` format used by Claude-style clients; Codex keeps its servers in its own configuration format, so
+do not copy this JSON into it:
 
 ```json
 {
@@ -164,6 +228,21 @@ If you use `NETWORK_LAB_HOME`, set the same value in the client's `env`:
 The server exposes exactly the seven tools documented in [mcp_tools.md](mcp_tools.md); installation mode does not
 change them.
 
+### If the AI client cannot use the server
+
+Keep three problems apart:
+
+1. **Installation.** Run `network-lab doctor` (read-only). It reports the installation, the data location and whether the
+   commands on `PATH` belong to this installation. It does not start the MCP server or test MCP.
+2. **Registration in the AI client.** List the registrations (`claude mcp list`, `codex mcp list`) and check that the
+   registered command is the absolute executable you intend and that it still exists (a registered symbolic link can
+   point elsewhere after a later install or uninstall). Check the registration scope: in Claude Code the default scope is
+   local, so a server added without `--scope user` may only be available from the working directory it was added in. If
+   the server is missing in a running session, restart the client or start a new session after changing the registration.
+3. **Network device.** A server that connects can still fail to reach a device. Device failures (for example a missing or
+   unselected access-info, a device not in the active topology, an unreachable host or a refused host key) are separate
+   from registration problems; see [mcp_tools.md](mcp_tools.md) and [cli_reference.md](cli_reference.md).
+
 ## Several installations on one machine
 
 Installations are independent. Each has its own data location and its own tmux socket, so their terminal sessions are
@@ -177,15 +256,7 @@ Things to know:
   Existing sessions are never retagged, renamed or killed.
 - Two commands with the same name earlier on `PATH` can shadow an installation. `doctor` reports a command that
   resolves to a different installation and prints the absolute path of this one.
-- **Installing both kinds on one machine.** `install.sh` and `pipx` each expose `network-lab` and `network-lab-mcp`
-  in a bin directory (by default `~/.local/bin` for both). Neither replaces a command it does not own. When both
-  target the same directory, whichever was installed first keeps the name: `install.sh` reports the conflict and
-  exits 3, and `pipx` (checked with pipx 1.21.1; other versions may differ) prints a warning that it left the existing
-  file in place and still exits 0, so read its message. A *dangling* symlink is replaced by pipx. Only an explicit `pipx install --force` replaces command links that already exist, including a checkout's: the checkout and its data are untouched and its absolute commands keep working, but the bare names then run the pipx copy. The ordinary pipx operations do not do this: with a checkout's links in the shared bin directory, `pipx install`, `pipx upgrade`, `pipx reinstall` and `pipx uninstall` (pipx 1.21.1, tested without `--force`) all left the checkout's links alone, the first three with a warning, and kept every user's data. This is pipx's own behavior and only happens when you ask for it; avoid `--force` when both share a bin directory, or give pipx its own `PIPX_BIN_DIR`. Other environments and pipx versions were observed to behave differently for the ordinary operations; see "Command links after lifecycle operations" below. Installation success and
-  command resolution are separate facts: always check which program a bare name runs
-  (`command -v network-lab`, `network-lab doctor`) and, when it is not the one you want, run the installation's
-  absolute path (printed by `./install.sh`, or `<pipx venv>/bin/network-lab`), or put its bin directory first on
-  `PATH`. Give your MCP client the absolute path.
+- **Installing both kinds on one machine.** Both installers can expose commands in the same bin directory. `install.sh` refuses to replace links it does not own and exits 3 when command exposure fails. pipx behavior varies across environments and operations: an ordinary install may leave existing links in place, but reinstall or uninstall can change or remove them. Explicit `pipx install --force` can replace another installation's links. See [Command links after lifecycle operations](#command-links-after-lifecycle-operations) for observed behavior. Avoid sharing a bin directory where practical, or use absolute executable paths. Installation success and command resolution are separate facts; verify both commands and use `doctor` before registering an MCP client.
 - **Cross-installation device exclusion is not provided.** Separate installations isolate their sessions, but nothing
   prevents two of them from driving the same physical device at the same time. Coordinate by hand; `doctor` always
   prints this as a warning.
@@ -287,9 +358,7 @@ installation you mean.
   idempotent; it reuses `.venv`, refreshes the editable installation and leaves `lab/` and `logs/` alone.
 - **Package Installed**: `pipx upgrade network-lab-mcp` (for an index or URL install) or `pip install --upgrade
   <wheel>`; for a local wheel, `pipx uninstall network-lab-mcp` followed by `pipx install <new wheel>`, or
-  `pipx install --force <new wheel>`. `--force` is the only one of these that also replaces command links owned by
-  another installation (see "Installing both kinds on one machine"); the others do not. Data under the data root is
-  untouched by all of them.
+  `pipx install --force <new wheel>`. `--force` can replace command links owned by another installation. Ordinary pipx operations can also affect shared links in some environments; see [Command links after lifecycle operations](#command-links-after-lifecycle-operations). Data under the data root is preserved in the observed operations.
 - **Removal**: `pipx uninstall network-lab-mcp` (or `pip uninstall network-lab-mcp`) removes the program only. The
   data root (including any access-info you created) is **kept**; delete it yourself if you want it gone. For a Source
   Checkout, remove the two links in the bin directory and the checkout directory as you see fit.
@@ -307,6 +376,79 @@ installation you mean.
 - Existing files are never changed implicitly. `doctor` warns, with a count only, when an access-info file you
   edited is readable by other users; the unmodified public sample is not reported.
 - No MCP tool ever returns access-info. See [SECURITY.md](../SECURITY.md).
+
+## Platform-specific setup
+
+Install system prerequisites before running `./install.sh`; the installer does not install them. Install and authenticate your AI client separately. On macOS, Homebrew is one option (`brew install git python tmux`); OpenSSH and Vim are normally available. On Debian/Ubuntu, use `sudo apt install git python3 python3-venv python3-pip tmux openssh-client vim` after updating package lists. A missing `ensurepip` usually requires the matching `python3-venv` package. Do not delete an existing environment blindly.
+
+**Text editor:** Network Lab MCP uses `$VISUAL`, then `$EDITOR`, then `vim` for its `edit` command. Vim is normally included with macOS, so additional installation is usually unnecessary. Check with `command -v vim`; if you prefer another editor, set `VISUAL` or `EDITOR` in the environment that launches the Network Lab CLI. Access-info remains editable through structured CLI commands rather than the external editor. Before launching it, `edit` verifies (via the C library) that the editor's environment is UTF-8 and, if not, sets `LC_ALL` to a verified UTF-8 locale for the editor process only; it refuses to launch otherwise. Your terminal emulator must also use UTF-8 for Japanese text to display correctly. See [cli_reference.md](cli_reference.md#external-yaml-editor).
+
+For a Telnet-only lab device, **also** check:
+
+```bash
+command -v telnet
+telnet --help    # Option syntax varies by client; consult its own help/man page
+```
+
+Some macOS installations do not include a Telnet client. Install a compatible client using a trusted package source if needed. **Before using Telnet over SSH**, confirm that the installed client supports the options required by your Network Lab MCP version (including `-K` and `-E` where used by the implementation). Package names, executable locations, and supported options vary; do not assume that `/usr/local/bin/telnet` exists on every Mac. If you only need SSH devices, Telnet is optional.
+
+### Windows 11 / WSL2 setup
+
+Run Network Lab MCP and the AI client inside the same Linux distribution. Keep the checkout under the Linux home directory, not `/mnt/c/`. In Windows PowerShell:
+
+```powershell
+wsl --install -d Ubuntu
+wsl --list --verbose
+```
+
+Complete Ubuntu's first-run username/password setup; Windows may require a reboot. If you have multiple WSL distributions, explicitly choose the one you want with `wsl -d Ubuntu` (using the exact name shown by `wsl --list --verbose`). `wsl --set-default Ubuntu` is optional. Each distribution has its **own** home directory, packages, and virtual environments; changing distributions can make a previously installed `.venv` appear missing. Do **not** unregister a distribution to fix a Python error: `wsl --unregister <distribution>` permanently removes its data.
+
+Install the Ubuntu prerequisites above, then follow [Installing from a Source Checkout](#installing-from-a-source-checkout). Install Claude Code separately using its [official setup guide](https://docs.anthropic.com/en/docs/claude-code/setup).
+
+#### WSL2 network reachability
+
+A Windows host may reach an SSH jump server while Ubuntu in WSL2 times out. Check the **same authorized target and TCP port** separately:
+
+```powershell
+# Windows PowerShell
+Test-NetConnection <jump-host-address> -Port 22
+```
+
+```bash
+# Ubuntu in WSL2 (install netcat-openbsd if nc is missing)
+nc -vz -w 5 <jump-host-address> 22
+```
+
+If Windows succeeds but WSL2 times out, Windows 11's **mirrored networking** may help, especially with corporate VPN/routed networks. Review existing settings and your organization's policy before editing `%USERPROFILE%\.wslconfig` in Windows:
+
+```ini
+[wsl2]
+networkingMode=mirrored
+dnsTunneling=true
+```
+
+Then run `wsl --shutdown` in Windows PowerShell, restart Ubuntu, and repeat the WSL2 TCP test. This is a **troubleshooting option, not an installation prerequisite**; VPN/security-software behavior varies. Do not disable the firewall or SSH host-key checking to make a connection succeed. See [Microsoft WSL networking documentation](https://learn.microsoft.com/en-us/windows/wsl/networking).
+
+## Historical platform validation
+
+The following results describe earlier source-checkout versions, not verification of the new installation lifecycle.
+
+**Raspberry Pi OS (Linux ARM64).** The earlier source-checkout workflow was validated on a Raspberry Pi 4 Model B (4 GB RAM) running Raspberry Pi OS based on Debian 13 (Trixie), aarch64, with Python 3.13.5, tmux 3.5a, OpenSSH 10.0p2, Claude Code 2.1.331, and Network Lab MCP 0.3.0. The full automated test suite passed (2,329 passed, 2 skipped), and interactive CLI operation and MCP integration with Claude Code (`get_active_topology` and `get_execution_instructions`) were successfully verified.
+
+
+**Network Lab MCP runs inside Linux under WSL2, not as a native Windows application.** Install Claude Code and Network Lab MCP in the **same Ubuntu distribution**, and run all Linux commands inside the Ubuntu terminal. The earlier source-checkout setup was validated on **Windows 11 Enterprise + WSL2 + Ubuntu 26.04.1 LTS**, with Python 3.14.4, Claude Code 2.1.317, and Network Lab MCP 0.3.0. This is a tested configuration, not a claim that every Windows/WSL release or enterprise network works identically.
+
+
+**Real-lab validation (November 3, 2026).** With network reachability restored, the Windows/WSL2 setup successfully connected via Claude Code and the seven MCP tools; auto-registered first-use SSH host keys (TOFU); discovered LLDP/CDP neighbors; and opened managed terminals through an SSH jump server to an IOS XR router (**ProxyJump**) and a Telnet-only IOS device (**SSH local port forwarding + local Telnet client**). Read-only commands, two simultaneous device sessions, and session reuse were verified. This **does not** establish universal device/OS compatibility. Long CLI output could pause at a `--More--` pager (full-output collection was not demonstrated); `monitor terminal` and failure/restart recovery were **not** validated in this Windows test. For sensitive data handling and Telnet plaintext risk, see [Security and operational boundaries](../SECURITY.md).
+
+
+On **November 2, 2026**, macOS real-lab E2E checks succeeded for an SSH-enabled IOS XR device and a legacy Telnet-only IOS device, both through an SSH jump server: managed terminal open, authentication, read-only `show` commands, response retrieval, simultaneous sessions, independent closure, and final cleanup. Discovery also connected through both methods and collected LLDP/CDP observations. This is **specific observed coverage**, not a claim that all macOS/Telnet/OpenSSH combinations, unexpected disconnects, or restart/fault conditions have been tested.
+
+
+**Lab TOFU, validated on macOS in a real lab:** Topology Discovery through an SSH jump server reached 9 of 9 devices (including a Telnet-only device) with 7 first-use host keys registered automatically (ED25519, RSA and ECDSA) and no manual key input; a second run needed no new registration and gave the same results. In short: no manual host-key approval on first use, already-known hosts are not registered again, and a changed registered key is refused (replacement only by a human in the CLI). Details: [CHANGELOG](../CHANGELOG.md) and [SECURITY.md](../SECURITY.md) section 11a.
+
+**Not yet validated across all environments:** the jump server's own first-use registration and changed-key replacement flows on real devices, effects of the authentication-free probe on AAA (failed-login counters, TACACS+/RADIUS, `login block-for`, source blocking), legacy SSH algorithms on real devices, and all SSH authentication methods and failure patterns. Windows/WSL2 real-lab coverage is described in [Historical platform validation](#historical-platform-validation) (Windows 11 / WSL2); this does not validate other Linux distributions. Additional verification is needed before relying on them.
+
 
 ## Platform status
 

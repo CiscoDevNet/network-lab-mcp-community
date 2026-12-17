@@ -1,18 +1,20 @@
 # MCP Tools
 
 For a shorter, CLI-native summary of this same integration (from the
-operator's side), run `help claude` in `./run_cli.sh`.
+operator's side), run `help claude` in the human CLI (`network-lab`).
 
 Network Lab MCP exposes exactly seven tools over stdio, in every installation mode. Where `lab/` is read from depends
 on the installation (Source Checkout, `NETWORK_LAB_HOME`, or `~/.network-lab/`); if you use `NETWORK_LAB_HOME`, set the
-same value in the MCP client's `env`. See [installation.md](installation.md). All lab-data tools
+same value in the MCP client's `env`. `lab/...` and `logs/...` in this document are Source Checkout paths: a package
+install keeps them under `<data root>/lab/` and `<data root>/state/` (read `logs/...` as `<state root>/...`). See
+[installation.md](installation.md). All lab-data tools
 reload their inputs from disk on every call (see
 [architecture.md](architecture.md#lab-yaml-reload-policy)). Tool results are
 returned as structured JSON.
 
 **Committed-state boundary**: these tools only ever read *committed*
 `lab/settings.yaml`, `lab/topologies/*.yaml`, and (for `terminal_open()`
-only) `lab/access-info/*.yaml` — the same files the human CLI (`./run_cli.sh`)
+only) `lab/access-info/*.yaml` — the same files the human CLI (`network-lab`)
 writes on a successful `commit`. Uncommitted candidate configuration in a CLI
 session is never visible here; a successful commit becomes visible on the
 very next call to any of these tools, with no MCP server restart required.

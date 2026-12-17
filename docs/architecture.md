@@ -43,7 +43,7 @@ every other design choice in this document:
 ```
 Claude Code                          Human Operator
     |                                     |
-Network Lab MCP (this repository)   ./run_cli.sh (this repository)
+Network Lab MCP (this repository)   network-lab (this repository)
     |                                     |
 dedicated tmux environment           Candidate configuration -> commit
 (socket: network-lab-mcp)                 |
@@ -60,7 +60,7 @@ Two processes share one lab root:
   holds essentially no state of its own: lab YAML on disk is the single
   source of truth for configuration, and tmux is the single source of truth
   for terminal session lifetime.
-- **The human configuration CLI** (`./run_cli.sh`,
+- **The human configuration CLI** (`network-lab`,
   `src/network_lab_mcp/cli/`) — an IOS XR-compatible CLI a human operator
   uses to create and edit lab definitions and the running-config selection,
   through a candidate/commit model. It is a separate process that never
@@ -74,10 +74,13 @@ call, with no server restart.
 
 ## Configuration model
 
-> **Installation modes.** The paths `lab/` and `logs/` below describe a Source Checkout. A package install keeps
-> `lab/` and `state/` in a data root (`~/.network-lab/` or `NETWORK_LAB_HOME`); the same content, the same committed-only
-> MCP boundary. Each process resolves one execution context and never falls back. See
-> [installation.md](installation.md).
+> **Installation modes.** The paths `lab/` and `logs/` in this document describe a Source Checkout. A package install
+> keeps `lab/` and `state/` in a data root (`~/.network-lab/` or `NETWORK_LAB_HOME`); the same content, the same
+> committed-only MCP boundary. Read every `logs/...` path in this document as `<state root>/...`, where the state root is
+> `<checkout>/logs/` for a Source Checkout and `<data root>/state/` otherwise (for example
+> `<data root>/state/terminal/<device-id>/` and `<data root>/state/recording/`). Each process resolves one execution
+> context and never falls back. See [installation.md](installation.md). The human CLI is started with `network-lab`
+> (`./run_cli.sh` remains as a Source Checkout compatibility launcher).
 
 Five kinds of lab data are deliberately kept separate (see README.md's
 [How it works](../README.md#how-it-works) for the reader-facing summary):
@@ -558,7 +561,7 @@ concurrency model above uses: every call it makes is already a plain read,
 the only "race" it could have (a session disappearing between its own two
 tmux calls, in either namespace) is exactly the WAITING/fallback transition
 it is designed to tolerate rather than prevent, and since `monitor
-terminal` normally runs in a separate `./run_cli.sh` process with its own
+terminal` normally runs in a separate `network-lab` process with its own
 empty, process-local lock registry, taking that lock here could not
 provide real cross-process exclusion anyway.
 
@@ -1528,14 +1531,14 @@ lands where or which device's failure is the one reported.
 ## CLI control plane
 
 The human configuration/control plane is an IOS XR-compatible CLI
-(`./run_cli.sh`, `network_lab_mcp.cli`) that a human operator uses to create
+(`network-lab`, `network_lab_mcp.cli`) that a human operator uses to create
 and edit lab definitions and the running-config selection. It is a separate
 process from the MCP server and never speaks the MCP stdio protocol.
 
 ```
 Human Operator
     |
-IOS XR-compatible CLI (./run_cli.sh)
+IOS XR-compatible CLI (network-lab)
     |
 Candidate configuration (memory-only):
   - running-config candidate (settings_candidate)
@@ -1860,8 +1863,8 @@ exceptions. In topology mode only, the temp file is rendered by
 `editor.dump_topology_for_edit()` (one-line flow mapping per `links` entry,
 blank line between top-level sections); this is display-only and the
 committed-file serializer is unchanged. access-info does not offer `edit` — its private fields stay on
-the structured CLI path (see README.md's "Password display policy" for how
-those fields are rendered).
+the structured CLI path (see "Password display policy" in
+[cli_reference.md](cli_reference.md#password-display-policy) for how those fields are rendered).
 
 ## Security boundaries
 
@@ -1914,22 +1917,14 @@ that `terminal_list()`/`terminal_close()` deliberately do not.
 
 ### Installation model and lab root ownership
 
-Network Lab MCP supports exactly one installation model: a local repository
-checkout installed with `pip install -e .`. The repository checkout **owns**
-the `lab/` directory. `network_lab_mcp.lab.find_lab_root()` resolves this
-directory relative to the installed package's own source location (its
-`__file__`), never relative to the current working directory of the process
-that launched the MCP server — Claude Code is normally started from an
-unrelated task workspace, so depending on its working directory would be
-incorrect.
-
-Non-editable or wheel installation (`pip install .`, a built wheel, or a
-package-index install) is **not a supported configuration**: such an
-install has no `lab/` directory to find, since lab data is repository-local
-operational data rather than a packaged resource. Supporting that would
-require packaging work (e.g. `importlib.resources`, an external writable
-config directory, or an environment-variable-based lab-root override) that
-is out of scope for this project's current design.
+Two installation modes are supported, and every process resolves exactly one execution context at start
+(`execution_context.py`), in this order: an explicit `NETWORK_LAB_HOME` data root; the verified editable installation of
+a Source Checkout, which owns its own `lab/` and `logs/` and keeps the historical tmux socket; otherwise the default
+data root `~/.network-lab/` of a regular (for example pipx) installation, which holds `lab/` and `state/`.
+`network_lab_mcp.lab.find_lab_root()` returns the lab root of that context. It never depends on the current working
+directory of the process that launched the MCP server: Claude Code is normally started from an unrelated task
+workspace. Ambiguous or invalid input stops with an error and no other environment is substituted. Installation,
+initialization, data locations and command links are described in [installation.md](installation.md).
 
 ### tmux persistence
 

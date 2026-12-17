@@ -1,12 +1,17 @@
 # CLI Reference
 
 This is the reference for the human-facing Network Lab CLI, launched with
-`./run_cli.sh`. It is a human configuration/control plane for
+`network-lab` (a Source Checkout also keeps `./run_cli.sh`, see [installation.md](installation.md)). It is a human configuration/control plane for
 running-config (`lab/settings.yaml`) and topology/access-info/scenario/
 reference *definitions*, edited through a candidate/commit model with IOS
 XR-compatible interaction. It does not speak the MCP stdio protocol and is a
 separate process from `network-lab-mcp` — see
 [architecture.md](architecture.md#cli-control-plane).
+
+> **Paths.** `lab/...` and `logs/...` in this reference are Source Checkout paths. A package install (or
+> `NETWORK_LAB_HOME`) keeps the same content under `<data root>/lab/` and `<data root>/state/`; read `logs/...` as
+> `<state root>/...` (for example `<data root>/state/terminal/<device-id>/` and `<data root>/state/hostkey-tofu.log`).
+> See [installation.md](installation.md).
 
 The command grammar (`src/network_lab_mcp/cli/grammar.py`) is the single
 source of truth for everything in this document: parsing, abbreviation,
@@ -807,7 +812,7 @@ missing value there is left exactly as before (not papered over).
 
 | Command | Effect |
 |---------|--------|
-| `type <iosxr\|iosxe\|ios\|nxos\|host>` | Device type. See README.md's ["Supported device types & Discovery scope"](../README.md#supported-device-types). |
+| `type <iosxr\|iosxe\|ios\|nxos\|host>` | Device type. See the README's ["Supported device types"](../README.md#supported-device-types). |
 | `show running-config` | Just *this device's* full committed block from the topology above — empty if this device (or the whole topology) has never been committed. |
 | `show` / `show configuration` | Just this device's uncommitted field(s) (only `type` is modeled here). |
 | `commit` | Validate and persist; stays in this device's mode. |
@@ -839,7 +844,7 @@ session is never re-authenticated automatically). `en` is ambiguous in this mode
 | Command | Effect |
 |---------|--------|
 | `device <name>` | Create or edit a device's private connection data (case-sensitive); enters access-info device mode. |
-| `jump-host <name>` | Create or edit a reusable single-hop OpenSSH ProxyJump endpoint (case-sensitive); enters access-info jump-host mode. See README.md's ["Single-hop SSH jump hosts"](../README.md#ssh-jump-server-support). |
+| `jump-host <name>` | Create or edit a reusable single-hop OpenSSH ProxyJump endpoint (case-sensitive); enters access-info jump-host mode. See the README's ["SSH Jump Server Support"](../README.md#ssh-jump-server-support). |
 | `no device <name>` | Remove a device entirely from the candidate (Tab/`?` complete only names present in the *current candidate*, including ones created but not yet committed in this same session). Does not touch committed YAML until `commit`; does not cascade to topology or any other definition. Removing a nonexistent name is a clear error, not a silent no-op. |
 | `no jump-host <name>` | Remove a jump host entirely from the candidate, the same way. Does not cascade: a device still referencing the removed jump host is left as-is, and `commit` will then fail with a dangling-reference error until the reference is fixed or cleared (`no jump-host` inside that device's own mode) or the jump host is restored. |
 | `show running-config` | This access-info definition's own **full committed** state, re-read fresh from disk — empty if it has never been committed. **Not** the MCP running-config selection. Passwords in **clear text** (see "Password display policy" below). |
@@ -1941,8 +1946,7 @@ password entry on that one controlled path.
   field the CLI does not directly edit is likewise preserved untouched
   through a commit.
 - `discover topology [l3]` supports IOS XR/IOS XE (LLDP + CDP) and classic IOS
-  (CDP only) — see README.md's ["Supported device types & Discovery
-  scope"](../README.md#supported-device-types) for the
+  (CDP only) — see the README's ["Supported device types"](../README.md#supported-device-types) for the
   full scope and limitations; no NX-OS discovery, no automatic commit or
   `active_topology` selection, and no discovery-history command.
 - `show logging` only lists/reads existing terminal logs; there is no
@@ -1961,8 +1965,8 @@ password entry on that one controlled path.
 - access-info has no external-editor support (see above).
 - Single-hop OpenSSH ProxyJump only: a jump host cannot itself reference
   another jump host (no jump chains), and only `type: host` /
-  `transport: ssh` jump hosts are accepted — see README.md's
-  ["Single-hop SSH jump hosts"](../README.md#ssh-jump-server-support).
+  `transport: ssh` jump hosts are accepted — see the README's
+  ["SSH Jump Server Support"](../README.md#ssh-jump-server-support).
 - Candidate configuration is memory-only: it is not recoverable after an
   abrupt process termination (SIGKILL, crash, host failure). Normal exit
   paths (`root`, `exit`, `end`, `clear`, `quit`, Ctrl-D) never lose it

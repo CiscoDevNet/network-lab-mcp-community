@@ -5,6 +5,10 @@ the risks it does **not** remove, and how to report a vulnerability. It
 describes current behavior only; where something is not enforced by the
 software, it says so.
 
+Paths such as `lab/` and `logs/` are written for a Source Checkout. A package install (or `NETWORK_LAB_HOME`) keeps the
+same private data under `<data root>/lab/` and `<data root>/state/` (default data root `~/.network-lab/`); the same
+protections apply. See [docs/installation.md](docs/installation.md).
+
 ## 1. Scope and intended use
 
 Network Lab MCP is intended for **controlled network lab environments**. It
@@ -23,7 +27,7 @@ activity.
 ## 2. Trust model
 
 ```text
-Human operator ── ./run_cli.sh ──► lab definitions, selection, private access-info
+Human operator ── network-lab ──► lab definitions, selection, private access-info
                                    (candidate -> commit)
 AI / MCP client ── stdio MCP ──► Network Lab MCP server ──► tmux session ──► ssh/telnet ──► [optional jump host] ──► device
                                    │                                         │
@@ -213,7 +217,8 @@ Human observability is not human authorization.
 
 Each managed terminal session (and each Discovery bootstrap session) is
 recorded with tmux `pipe-pane` into
-`logs/terminal/<device-id>/<timestamp>.log` under the repository directory.
+`logs/terminal/<device-id>/<timestamp>.log` under the repository directory (Source Checkout; a package install or
+`NETWORK_LAB_HOME` keeps it under `<data root>/state/terminal/<device-id>/`).
 A log is created when a session is created and holds the raw terminal output
 of that session.
 

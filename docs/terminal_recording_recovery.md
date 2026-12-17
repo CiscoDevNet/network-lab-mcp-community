@@ -21,7 +21,11 @@ Tool contract: [mcp_tools.md](mcp_tools.md).
   `FINALIZATION_PENDING` is just a refusal of `start` while `state=FINALIZING` and nobody holds the lock; the AI cures
   it with `stop`. They are different: the first needs you, the second does not.
 
-### 0.1 Where things are (default checkout layout)
+### 0.1 Where things are (Source Checkout layout)
+
+For a package install or `NETWORK_LAB_HOME`, replace `<checkout>/logs/` with `<data root>/state/` (so
+`<data root>/state/recording/<H>.json` and `<data root>/state/terminal/<device>/...`); the relative `logs/...` commands
+below then run from `<data root>` with `state/` in place of `logs/`. Find the data root with `network-lab doctor`.
 
 ```
 <checkout>/logs/recording/<H>.json     state of one device   (0600, directory 0700)

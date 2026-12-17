@@ -5,6 +5,12 @@ Implementation: `src/network_lab_mcp/recording.py`, hooks in `terminal.py`, inte
 (`terminal_read(recording=...)`). Tests: `tests/test_recording_*.py`. If context is lost, re-read this file; do not
 guess. A required safety condition must not be relaxed without an explicit, reported reason.
 
+> **Paths.** `logs/...`, `lab/` and "the checkout" in this specification are the Source Checkout layout. For a package
+> install or `NETWORK_LAB_HOME` the protected areas are the data root, its `lab/` and its `state/` (state root,
+> `<data root>/state/terminal` and `<data root>/state/recording`) and the program root when there is one
+> (`recording._protected_dirs()` takes them from the execution context). Read `logs/...` as `<state root>/...`. See
+> [installation.md](installation.md).
+
 ## 0. Goal and top-level separation
 
 The AI marks an arbitrary span of terminal activity; Network Lab MCP saves that span of the **existing terminal log**
@@ -235,7 +241,7 @@ Approved change: the rule above, "unset -> every start/save refused", no longer 
 fallback; (2) unset -> the working directory the process inherited at start; (3) none usable -> Recording refused
 (`RECORDING_ROOTS_NOT_CONFIGURED`), terminal unaffected.
 
-Startup directory. The registered entry point is the `network-lab-mcp` console script of the editable install; there is
+Startup directory. The registered entry point is the `network-lab-mcp` console script of the installation (editable or package); there is
 no launcher script and nothing changes directory before Python starts (`lab.find_lab_root()` and `terminal._REPO_ROOT`
 are derived from `__file__`, not from the cwd). So `os.getcwd()` is read once, when `recording_roots` is first imported
 (imported by `mcp_server` at process start), resolved to its physical path, and kept with `st_dev`/`st_ino`. No
