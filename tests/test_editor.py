@@ -8,6 +8,7 @@ session so this suite never depends on one."""
 
 from __future__ import annotations
 
+import os
 import shlex
 import sys
 import tempfile
@@ -78,14 +79,14 @@ def test_malformed_editor_value_raises_clear_error(monkeypatch):
 
 def test_valid_yaml_edit_updates_candidate(monkeypatch, fake_editor):
     script = fake_editor("open(path, 'w').write('name: edited\\nobjectives: []\\n')")
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}")
     result = editor.edit_yaml_candidate({"name": "original", "objectives": ["x"]})
     assert result == {"name": "edited", "objectives": []}
 
 
 def test_invalid_yaml_raises_and_leaves_no_temp_file(monkeypatch, fake_editor, tmp_path):
     script = fake_editor("open(path, 'w').write('name: [unterminated\\n')")
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}")
     with pytest.raises(editor.EditorError, match="line"):
         editor.edit_yaml_candidate({"name": "original"})
     assert list(tmp_path.glob("network-lab-mcp-*.yaml")) == []
@@ -93,14 +94,14 @@ def test_invalid_yaml_raises_and_leaves_no_temp_file(monkeypatch, fake_editor, t
 
 def test_non_mapping_root_is_rejected(monkeypatch, fake_editor):
     script = fake_editor("open(path, 'w').write('- just\\n- a\\n- list\\n')")
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}")
     with pytest.raises(editor.EditorError, match="mapping"):
         editor.edit_yaml_candidate({"name": "original"})
 
 
 def test_nonzero_exit_raises_and_candidate_untouched(monkeypatch, fake_editor):
     script = fake_editor("open(path, 'w').write('name: should-not-be-used\\n')\nsys.exit(3)")
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}")
     with pytest.raises(editor.EditorError, match="non-zero"):
         editor.edit_yaml_candidate({"name": "original"})
 
@@ -109,7 +110,7 @@ def test_semantic_no_change_round_trips_to_an_equal_mapping(monkeypatch, fake_ed
     # Opening and saving without edits must not appear as a change to the
     # caller's dirty check (definition_candidate == definition_original).
     script = fake_editor("pass  # leave the file exactly as the caller wrote it")
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}")
     original = {"name": "original", "objectives": ["a", "b"]}
     result = editor.edit_yaml_candidate(original)
     assert result == original
@@ -123,14 +124,37 @@ def test_missing_editor_binary_raises_clear_error(monkeypatch):
 
 def test_temp_file_has_yaml_suffix_visible_to_editor(monkeypatch, fake_editor):
     script = fake_editor("assert path.endswith('.yaml'), path\nopen(path, 'w').write('name: ok\\n')")
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}")
     result = editor.edit_yaml_candidate({"name": "original"})
     assert result == {"name": "ok"}
 
 
+def test_fake_editor_runs_with_the_test_interpreter_not_the_one_on_path(monkeypatch, fake_editor, tmp_path):
+    # A different `python3` earlier on PATH must not be started in place of the interpreter running the tests.
+    decoy = tmp_path / "decoy-bin"
+    decoy.mkdir()
+    canary = tmp_path / "decoy-was-called"
+    (decoy / "python3").write_text(f"#!/bin/sh\necho called > {shlex.quote(str(canary))}\nexit 99\n", encoding="utf-8")
+    (decoy / "python3").chmod(0o700)
+    monkeypatch.setenv("PATH", f"{decoy}{os.pathsep}{os.environ.get('PATH', '')}")
+    script = fake_editor("open(path, 'w').write('name: edited\\n')")
+    monkeypatch.setenv("EDITOR", f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}")
+    assert editor.edit_yaml_candidate({"name": "original"}) == {"name": "edited"}
+    assert not canary.exists()
+
+
+def test_editor_command_paths_containing_spaces_are_split_as_single_words(monkeypatch, fake_editor, tmp_path):
+    spaced = tmp_path / "dir with space"
+    spaced.mkdir()
+    script = spaced / "fake editor.py"
+    script.write_text(fake_editor("open(path, 'w').write('name: spaced\\n')").read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setenv("EDITOR", f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}")
+    assert editor.edit_yaml_candidate({"name": "original"}) == {"name": "spaced"}
+
+
 def test_temp_file_cleaned_up_after_success(monkeypatch, fake_editor, tmp_path):
     script = fake_editor("open(path, 'w').write('name: ok\\n')")
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}")
     editor.edit_yaml_candidate({"name": "original"})
     assert list(tmp_path.glob("network-lab-mcp-*.yaml")) == []
 
@@ -146,7 +170,7 @@ def test_existing_unicode_is_readable_before_editor_opens(monkeypatch, fake_edit
         "assert '20フローによるトラフィック経路確認' in raw, raw\n"
         "assert '\\\\u30D5' not in raw, raw\n"
     )
-    monkeypatch.setenv("EDITOR", f"python3 {script}")
+    monkeypatch.setenv("EDITOR", f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}")
     result = editor.edit_yaml_candidate({"name": "original", "description": "20フローによるトラフィック経路確認"})
     assert result == {"name": "original", "description": "20フローによるトラフィック経路確認"}
 
@@ -159,7 +183,7 @@ def test_unicode_entered_in_editor_survives_validation(monkeypatch, fake_editor)
         "with open(path, 'w', encoding='utf-8') as handle:\n"
         "    yaml.safe_dump(data, handle, allow_unicode=True)\n"
     )
-    monkeypatch.setenv("EDITOR", f"{shlex.quote(sys.executable)} {script}")  # the script imports yaml
+    monkeypatch.setenv("EDITOR", f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}")  # the script imports yaml
     result = editor.edit_yaml_candidate({"name": "original", "description": ""})
     assert result == {"name": "original", "description": "日本語テスト café 🚀"}
 
@@ -286,7 +310,7 @@ def test_target_file_still_appended_after_vim_paste_mode(monkeypatch, fake_edito
         "assert sys.argv[-1] == path, sys.argv\n"
         "open(path, 'w').write('name: ok\\n')\n"
     )
-    monkeypatch.setenv("VISUAL", f"python3 {script}")
+    monkeypatch.setenv("VISUAL", f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}")
     monkeypatch.setattr(editor, "_is_confirmed_vim", lambda executable: True)
     result = editor.edit_yaml_candidate({"name": "original"})
     assert result == {"name": "ok"}
@@ -298,14 +322,14 @@ def test_target_file_still_appended_after_vim_paste_mode(monkeypatch, fake_edito
 
 def test_vim_paste_mode_does_not_affect_successful_round_trip(monkeypatch, fake_editor):
     script = fake_editor("open(path, 'w').write('name: edited\\n')")
-    monkeypatch.setenv("VISUAL", f"python3 {script}")
+    monkeypatch.setenv("VISUAL", f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}")
     monkeypatch.setattr(editor, "_is_confirmed_vim", lambda executable: True)
     assert editor.edit_yaml_candidate({"name": "original"}) == {"name": "edited"}
 
 
 def test_vim_paste_mode_does_not_affect_nonzero_exit_handling(monkeypatch, fake_editor):
     script = fake_editor("sys.exit(3)")
-    monkeypatch.setenv("VISUAL", f"python3 {script}")
+    monkeypatch.setenv("VISUAL", f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}")
     monkeypatch.setattr(editor, "_is_confirmed_vim", lambda executable: True)
     with pytest.raises(editor.EditorError, match="non-zero"):
         editor.edit_yaml_candidate({"name": "original"})
