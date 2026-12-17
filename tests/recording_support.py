@@ -6,6 +6,7 @@ a local bash, never a real device."""
 
 from __future__ import annotations
 
+import re
 import time
 
 from network_lab_mcp import recording, terminal
@@ -39,11 +40,24 @@ def log_path(device: str, session: str) -> str:
     return terminal._pane_option(session, "@nlm_log_path")
 
 
+def marker_printed(log: bytes, marker: str) -> bool:
+    """True once `marker` is on an output line of its own in the recorded bytes.
+
+    The typed command is echoed as "... ; echo MARKER" and is logged before the command has run, so the marker
+    text alone proves nothing. Only a line holding exactly the marker (preceded and followed by CR or LF) is output.
+    Terminal control sequences are deliberately not stripped. A shell with bracketed paste puts them between lines
+    (ESC[?2004l, then CR, before the output; ESC[?2004h after the output line's CR LF), so the marker line stays
+    delimited by CR/LF. Not observed on this platform's bash 3.2; covered by a synthetic log in the tests."""
+    return re.search(rb"[\r\n]" + re.escape(marker.encode()) + rb"[\r\n]", log) is not None
+
+
 def run_cmd(device: str, session: str, command: str, marker: str) -> None:
-    """Send a command and wait until `marker` (printed by it) is in the log."""
+    """Send a command and wait until `marker` (printed by it) is on an output line of the log.
+
+    `marker` must be unique within the session's log and must not appear in the command's own output."""
     terminal.send_to_device(device, f"{command}; echo {marker}", None, True)
     path = log_path(device, session)
-    assert wait_until(lambda: open(path, "rb").read().count(marker.encode()) >= 2 or marker.encode() in open(path, "rb").read().split(b"echo")[-1])
+    assert wait_until(lambda: marker_printed(open(path, "rb").read(), marker))
 
 
 def log_bytes(device: str, session: str) -> bytes:
