@@ -356,9 +356,21 @@ installation you mean.
 
 - **Source Checkout**: update the sources with your own git workflow, then run `./install.sh` again. It is
   idempotent; it reuses `.venv`, refreshes the editable installation and leaves `lab/` and `logs/` alone.
-- **Package Installed**: `pipx upgrade network-lab-mcp` (for an index or URL install) or `pip install --upgrade
-  <wheel>`; for a local wheel, `pipx uninstall network-lab-mcp` followed by `pipx install <new wheel>`, or
-  `pipx install --force <new wheel>`. `--force` can replace command links owned by another installation. Ordinary pipx operations can also affect shared links in some environments; see [Command links after lifecycle operations](#command-links-after-lifecycle-operations). Data under the data root is preserved in the observed operations.
+- **pipx, installed from Git** (the method described in this guide): `pipx upgrade network-lab-mcp` does **not** update
+  it. pipx treats a Git URL install as having no package index to check and leaves the version unchanged. Run the
+  install again with the same Git URL as the original install:
+
+  ```bash
+  pipx install --force git+https://github.com/CiscoDevNet/network-lab-mcp-community.git
+  ```
+
+  `--force` can replace command links owned by another installation. Ordinary pipx operations can also affect shared links in some environments; see [Command links after lifecycle operations](#command-links-after-lifecycle-operations).
+- **pipx, installed from a package index** (not available today; this project is not published on PyPI): `pipx upgrade
+  network-lab-mcp` would be the update command if it is published there in the future.
+- **Local wheel**: `pipx uninstall network-lab-mcp` followed by `pipx install <new wheel>`, or `pipx install --force
+  <new wheel>` (with `pip`, `pip install --upgrade <wheel>`).
+- **Lab data**: a normal package update keeps your existing lab configuration under `~/.network-lab/` (or your
+  `NETWORK_LAB_HOME`), including access-info and settings; the data root is preserved in the observed operations.
 - **Removal**: `pipx uninstall network-lab-mcp` (or `pip uninstall network-lab-mcp`) removes the program only. The
   data root (including any access-info you created) is **kept**; delete it yourself if you want it gone. For a Source
   Checkout, remove the two links in the bin directory and the checkout directory as you see fit.

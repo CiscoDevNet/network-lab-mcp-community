@@ -28,6 +28,7 @@
 - Packaged public defaults and a wheel/sdist that exclude `lab/`, `logs/`, tests and private data.
 
 ### Changed
+- Documentation: updating a pipx install from Git uses `pipx install --force git+<repository URL>` (`pipx upgrade` does not update Git installs and is reserved for a future package-index install); existing lab data is kept.
 - Documentation and tests only: command links after pipx/Source Checkout lifecycle operations, tmux version notes, what Terminal
   Recording does and does not detect about its source log, and safe test execution. The Recording test helper now waits for the
   marker on its own output line (not for the echo of the typed command), and the fake-editor tests run the test interpreter.

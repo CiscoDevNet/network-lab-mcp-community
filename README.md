@@ -150,6 +150,14 @@ pipx install git+https://github.com/CiscoDevNet/network-lab-mcp-community.git
 
 No manual clone or virtual environment is needed. This installs from Git, not PyPI. See the [Installation Guide](docs/installation.md#installing-with-pipx) for prerequisites and wheel installation.
 
+To update, re-run the install with the same Git URL; `pipx upgrade` does not update Git installs:
+
+```bash
+pipx install --force git+https://github.com/CiscoDevNet/network-lab-mcp-community.git
+```
+
+For a Source Checkout, update the sources with git and run `./install.sh` again. Your lab configuration in `~/.network-lab/` is kept. See [Upgrade and removal](docs/installation.md#upgrade-and-removal).
+
 | | Source Checkout | pipx |
 |---|---|---|
 | Program | `<checkout>/src/network_lab_mcp/` | pipx-managed virtual environment |
