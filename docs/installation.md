@@ -1,14 +1,17 @@
 # Installation, Data Management and Lifecycle
 
 This document describes how Network Lab MCP is installed, where it keeps its data, how several installations coexist,
-and how to upgrade and remove it. It does not describe any package index or hosted download: Network Lab MCP is not
-published to one, and no command in this document assumes that it is.
+and how to upgrade and remove it.
+
+Network Lab MCP is published on [PyPI](https://pypi.org/project/network-lab-mcp/). Installing from PyPI with `pipx` is
+the recommended method for general use. Installing from the GitHub repository with `pipx` (for the latest development
+code) and installing from a Source Checkout (for development) remain available.
 
 ## Two installation modes
 
 | | Source Checkout | Package Installed |
 | --- | --- | --- |
-| What it is | A clone of this repository, installed with `./install.sh` (editable, into the checkout's own `.venv`) | A regular installation from Git, a wheel or sdist using `pip` or `pipx` |
+| What it is | A clone of this repository, installed with `./install.sh` (editable, into the checkout's own `.venv`) | A regular, non-editable installation from PyPI (recommended), Git, a wheel or sdist using `pip` or `pipx` |
 | Lab definitions | `<checkout>/lab/` | `<data root>/lab/` |
 | Logs and state | `<checkout>/logs/` | `<data root>/state/` |
 | tmux socket | `network-lab-mcp` | `network-lab-mcp-<context id>` |
@@ -138,7 +141,20 @@ depend on it. Until then, run them by their absolute paths (printed by `./instal
 
 ## Installing with pipx
 
-Install pipx and Git using the appropriate instructions for your operating system. Ensure the pipx command directory is on your `PATH`; `pipx ensurepath` can add it, but it edits your shell configuration, which this project never does. If the commands are not found, use their absolute paths. After that, `network-lab` can be started from any working directory.
+Install pipx using the appropriate instructions for your operating system (Git is also needed for the GitHub method below). The Python that pipx uses must be Python 3.10 or later. Ensure the pipx command directory is on your `PATH`; `pipx ensurepath` can add it, but it edits your shell configuration, which this project never does. If the commands are not found, use their absolute paths. After that, `network-lab` can be started from any working directory. The system tools described in the README (tmux, OpenSSH, and a Telnet client for Telnet devices) are still required.
+
+### From PyPI (recommended)
+
+```bash
+pipx install network-lab-mcp
+network-lab --version
+network-lab doctor
+network-lab
+```
+
+This installs the official release from [PyPI](https://pypi.org/project/network-lab-mcp/) as a non-editable installation. pipx keeps the program in its own isolated virtual environment; the default lab data root is `~/.network-lab/`, initialized on the first normal start. `doctor` does not initialize it. No manual clone or activation is required. MCP client registration and command locations work as described in [MCP client configuration](#mcp-client-configuration).
+
+### From GitHub (latest development code)
 
 ```bash
 pipx install git+https://github.com/CiscoDevNet/network-lab-mcp-community.git
@@ -146,12 +162,23 @@ network-lab doctor
 network-lab
 ```
 
-This is a non-editable installation from Git, not an installation from PyPI. The program is installed inside the pipx-managed virtual environment; the default lab data root is `~/.network-lab/`, initialized on the first normal start. `doctor` does not initialize it. No manual clone or activation is required.
+This is a non-editable installation from Git, not an installation from PyPI. The `main` branch is not necessarily identical to the latest PyPI release. Everything else (environment, data root, initialization) is the same as for the PyPI installation. To update it, see [Upgrade and removal](#upgrade-and-removal); `pipx upgrade` does not fetch newer code from GitHub.
+
+### Switching from a GitHub installation to PyPI
+
+If you installed with a Git URL and want the PyPI release instead, close any running `network-lab` CLI and stop MCP client use of `network-lab-mcp` first, then run:
+
+```bash
+pipx install --force network-lab-mcp
+network-lab --version
+```
+
+`--force` is needed only for this one-time switch from the Git installation. Afterwards, update with `pipx upgrade network-lab-mcp`. In a standard pipx installation the pipx-managed program environment and the user data are separate, so reinstalling from PyPI does not remove the existing user data in the default data directory (`~/.network-lab/`). This does not cover the data of a Source Checkout or a custom `NETWORK_LAB_HOME`, and nothing here guarantees that command links, running sessions or MCP client registrations stay unchanged: check them afterwards (see [Command links after lifecycle operations](#command-links-after-lifecycle-operations)).
 
 ## Installing a built package
 
-This section is for developers and release checks; a normal user installs from a Source Checkout or with `pipx` from Git
-(above). A wheel built from this repository can be installed into an isolated environment with `pipx`. Building needs the
+This section is for developers and release checks; a normal user installs from PyPI with `pipx` (above), or from a Source Checkout or from Git for development or the
+latest code. A wheel built from this repository can be installed into an isolated environment with `pipx`. Building needs the
 `build` package, which is not a dependency of Network Lab MCP and is not installed by it (for example
 `python -m pip install build` in a build environment of your own):
 
@@ -356,7 +383,15 @@ installation you mean.
 
 - **Source Checkout**: update the sources with your own git workflow, then run `./install.sh` again. It is
   idempotent; it reuses `.venv`, refreshes the editable installation and leaves `lab/` and `logs/` alone.
-- **pipx, installed from Git** (the method described in this guide): `pipx upgrade network-lab-mcp` does **not** update
+- **pipx, installed from PyPI** (recommended): run the normal upgrade command, without `--force`, and check the version:
+
+  ```bash
+  pipx upgrade network-lab-mcp
+  network-lab --version
+  ```
+
+  To move an existing Git installation to PyPI, see [Switching from a GitHub installation to PyPI](#switching-from-a-github-installation-to-pypi).
+- **pipx, installed from Git**: `pipx upgrade network-lab-mcp` does **not** update
   it. pipx treats a Git URL install as having no package index to check and leaves the version unchanged. Run the
   install again with the same Git URL as the original install:
 
@@ -365,8 +400,6 @@ installation you mean.
   ```
 
   `--force` can replace command links owned by another installation. Ordinary pipx operations can also affect shared links in some environments; see [Command links after lifecycle operations](#command-links-after-lifecycle-operations).
-- **pipx, installed from a package index** (not available today; this project is not published on PyPI): `pipx upgrade
-  network-lab-mcp` would be the update command if it is published there in the future.
 - **Local wheel**: `pipx uninstall network-lab-mcp` followed by `pipx install <new wheel>`, or `pipx install --force
   <new wheel>` (with `pip`, `pip install --upgrade <wheel>`).
 - **Lab data**: a normal package update keeps your existing lab configuration under `~/.network-lab/` (or your
