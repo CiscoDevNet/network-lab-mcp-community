@@ -1,5 +1,7 @@
 # Network Lab MCP
 
+[![PyPI](https://img.shields.io/pypi/v/network-lab-mcp)](https://pypi.org/project/network-lab-mcp/)
+
 **An AI Network Engineer Workspace for real network labs.**
 
 **Describe the network. Let AI investigate, build, troubleshoot, and verify it — while you remain in control.**
@@ -130,7 +132,48 @@ On macOS, missing prerequisites can be installed with Homebrew (`brew install gi
 
 Choose **one** installation method.
 
-#### Option 1 — Install from source
+#### Option 1 — Install from PyPI with pipx (recommended)
+
+Network Lab MCP is published on [PyPI](https://pypi.org/project/network-lab-mcp/). Install pipx separately (it must run on Python 3.10 or later), then run:
+
+```bash
+pipx install network-lab-mcp
+network-lab --version
+```
+
+No manual clone or virtual environment is needed. To upgrade a PyPI installation:
+
+```bash
+pipx upgrade network-lab-mcp
+network-lab --version
+```
+
+**Switching from a GitHub (Git URL) pipx installation to PyPI:** close any running `network-lab` CLI and MCP server first, then run:
+
+```bash
+pipx install --force network-lab-mcp
+network-lab --version
+```
+
+This is a one-time switch; afterwards, use `pipx upgrade network-lab-mcp` as above. In a standard pipx installation, the program environment and the user data are separate, so reinstalling from PyPI does not remove the existing user data stored in the default data directory (`~/.network-lab/`). This does not cover data of a Source Checkout or a custom `NETWORK_LAB_HOME`, and command links, running sessions, and MCP client registrations may need to be checked afterwards (see [command locations and registration](docs/installation.md#mcp-client-configuration)).
+
+#### Option 2 — Install with pipx from GitHub (latest development code)
+
+To use the latest development code instead of the PyPI release, install from Git:
+
+```bash
+pipx install git+https://github.com/CiscoDevNet/network-lab-mcp-community.git
+```
+
+The `main` branch is not necessarily identical to the PyPI release. This installs from Git, not PyPI. See the [Installation Guide](docs/installation.md#installing-with-pipx) for prerequisites and wheel installation.
+
+To update, re-run the install with the same Git URL; `pipx upgrade` does not update Git installs:
+
+```bash
+pipx install --force git+https://github.com/CiscoDevNet/network-lab-mcp-community.git
+```
+
+#### Option 3 — Install from source
 
 ```bash
 git clone https://github.com/CiscoDevNet/network-lab-mcp-community.git
@@ -139,22 +182,6 @@ cd network-lab-mcp-community
 ```
 
 The installer creates or reuses `.venv`, initializes a new checkout, and exposes the commands without overwriting another installation's links. No manual activation or settings-file copy is needed.
-
-#### Option 2 — Install with pipx
-
-Install pipx separately, then run:
-
-```bash
-pipx install git+https://github.com/CiscoDevNet/network-lab-mcp-community.git
-```
-
-No manual clone or virtual environment is needed. This installs from Git, not PyPI. See the [Installation Guide](docs/installation.md#installing-with-pipx) for prerequisites and wheel installation.
-
-To update, re-run the install with the same Git URL; `pipx upgrade` does not update Git installs:
-
-```bash
-pipx install --force git+https://github.com/CiscoDevNet/network-lab-mcp-community.git
-```
 
 For a Source Checkout, update the sources with git and run `./install.sh` again. Your lab configuration in `~/.network-lab/` is kept. See [Upgrade and removal](docs/installation.md#upgrade-and-removal).
 
