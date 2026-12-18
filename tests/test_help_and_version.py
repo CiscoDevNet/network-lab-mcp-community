@@ -65,13 +65,21 @@ def test_help_claude_mentions_seven_tools_and_privacy_boundary():
 
 
 def test_help_claude_command_matches_readme():
+    import re
+
     with open("README.md", encoding="utf-8") as handle:
         readme = handle.read()
-    # README and `help claude` use the same registration form (user scope,
-    # `--scope user`, executable path on the continuation line).
-    assert "claude mcp add --scope user network-lab -- \\\n" in readme
-    assert ".venv/bin/network-lab-mcp" in readme
-    assert "claude mcp add network-lab -s user" not in readme
+    # Join shell line continuations and collapse whitespace so the check does
+    # not depend on how the command is wrapped.
+    flat = re.sub(r"\\\s*\n", " ", readme)
+    flat = re.sub(r"[ \t]+", " ", flat)
+    # README and `help claude` use the same registration form: user scope via
+    # `--scope user`, the server name, `--`, then the network-lab-mcp executable.
+    assert re.search(
+        r"claude mcp add --scope user network-lab -- [^\n]*network-lab-mcp",
+        flat,
+    )
+    assert "claude mcp add network-lab -s user" not in flat
 
 
 def test_help_workflow_lists_ordered_steps_and_mentions_discovery():
