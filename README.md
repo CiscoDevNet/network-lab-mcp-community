@@ -360,7 +360,7 @@ Separate installations do not prevent simultaneous access to the same physical d
 
 Issues, bug reports, and suggestions are welcome through [GitHub Issues](https://github.com/CiscoDevNet/network-lab-mcp-community/issues). See [CONTRIBUTING.md](CONTRIBUTING.md) for how to contribute and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community standards. Report security issues as described in [SECURITY.md](SECURITY.md), not through public issues. Guidance for AI coding agents working on this repository is in [AGENTS.md](AGENTS.md).
 
-Run `show version` in the human CLI to inspect the local version, release date, Git revision, platform, MCP SDK version, and license information.
+Run `show version` in the human CLI to inspect the local version, release date, installation type (Source checkout or Installed package), Git revision (Source Checkout only), platform, MCP SDK version, and license information.
 
 Licensed under the **Apache License, Version 2.0** (SPDX: `Apache-2.0`). See [LICENSE](LICENSE).
 

@@ -1190,24 +1190,49 @@ def _resolve_git_branch() -> str:
     return _run_git("rev-parse", "--abbrev-ref", "HEAD")
 
 
+def _installation_mode() -> Optional[str]:
+    """Installation mode from the existing Execution Context machinery, or
+    None when it cannot be determined (never guessed). Independent of how
+    the Data Root was chosen (e.g. an explicit NETWORK_LAB_HOME)."""
+    context = execution_context.current_context_or_none()
+    if context is not None:
+        return context.installation_mode
+    try:
+        return execution_context.detect_installation().mode
+    except execution_context.ContextResolutionError:
+        return None
+
+
+_INSTALLATION_LABELS = {
+    execution_context.MODE_SOURCE_CHECKOUT: "Source checkout",
+    execution_context.MODE_PACKAGE_INSTALLED: "Installed package",
+}
+
+
 def render_version_info() -> str:
     """Read-only software information: no candidate/dirty-state change, no
-    access-info, no dependency on the active topology/scenario/reference."""
-    return "\n".join(
-        [
-            "Network Lab MCP",
-            "",
-            f"  Version:       {network_lab_mcp.__version__}",
-            f"  Release date:  {network_lab_mcp.__release_date__}",
+    access-info, no dependency on the active topology/scenario/reference.
+    Git lines appear (and git is queried) only for a Source Checkout."""
+    mode = _installation_mode()
+    lines = [
+        "Network Lab MCP",
+        "",
+        f"  Version:       {network_lab_mcp.__version__}",
+        f"  Release date:  {network_lab_mcp.__release_date__}",
+        f"  Installation:  {_INSTALLATION_LABELS.get(mode, 'Unknown')}",
+    ]
+    if mode == execution_context.MODE_SOURCE_CHECKOUT:
+        lines += [
             f"  Git commit:    {_resolve_git_commit()}",
             f"  Git branch:    {_resolve_git_branch()}",
-            f"  Author:        {network_lab_mcp.__author__}",
-            f"  License:       {network_lab_mcp.__license__}",
-            f"  Python:        {platform.python_version()}",
-            f"  Platform:      {platform.system()}",
-            f"  MCP SDK:       {network_lab_mcp.__mcp_sdk_version__}",
         ]
-    )
+    lines += [
+        f"  License:       {network_lab_mcp.__license__}",
+        f"  Python:        {platform.python_version()}",
+        f"  Platform:      {platform.system()}",
+        f"  MCP SDK:       {network_lab_mcp.__mcp_sdk_version__}",
+    ]
+    return "\n".join(lines)
 
 
 def render_quick_start() -> str:

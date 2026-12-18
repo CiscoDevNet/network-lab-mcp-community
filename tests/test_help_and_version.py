@@ -121,9 +121,8 @@ def test_render_version_info_contains_all_required_fields():
     assert "Network Lab MCP" in text
     assert "Version:" in text
     assert "Release date:" in text
-    assert "Git commit:" in text
-    assert "Git branch:" in text
-    assert "Author:" in text
+    assert "Installation:" in text
+    assert "Author:" not in text
     assert "License:" in text
     assert "Python:" in text
     assert "Platform:" in text
@@ -133,8 +132,8 @@ def test_render_version_info_contains_all_required_fields():
 def test_version_matches_expected_release_metadata():
     import network_lab_mcp
 
-    assert network_lab_mcp.__version__ == "0.3.0"
-    assert network_lab_mcp.__release_date__ == "2026-11-02"
+    assert network_lab_mcp.__version__ == "0.4.0"
+    assert network_lab_mcp.__release_date__ == "2026-12-18"
     assert network_lab_mcp.__author__ == "Eitaro Uemura"
     assert network_lab_mcp.__license__ == "Apache-2.0"
 
@@ -286,7 +285,7 @@ def test_pyproject_declares_expected_version_author_license():
     # this project supports >=3.10); a plain text check is enough here.
     with open("pyproject.toml", encoding="utf-8") as handle:
         text = handle.read()
-    assert 'version = "0.3.0"' in text
+    assert 'version = "0.4.0"' in text
     assert 'name = "Eitaro Uemura"' in text
     assert 'license = "Apache-2.0"' in text
     assert 'license-files = ["LICENSE"]' in text
@@ -330,3 +329,71 @@ def test_license_prefers_license_expression_then_legacy_license(monkeypatch):
     finally:
         monkeypatch.undo()
         importlib.reload(network_lab_mcp)
+
+
+# ---- show version: installation type ----
+
+
+def _context_for(mode, source, tmp_path):
+    from network_lab_mcp import execution_context as ec
+
+    return ec.ExecutionContext(
+        context_id="test",
+        installation_mode=mode,
+        resolution_source=source,
+        layout=ec.LAYOUT_DATA_ROOT,
+        program_root=tmp_path / "src-root" if mode == ec.MODE_SOURCE_CHECKOUT else None,
+        data_root=tmp_path / "data",
+        lab_root=tmp_path / "data" / "lab",
+        state_root=tmp_path / "data" / "state",
+        tmux_socket="test",
+    )
+
+
+def test_installed_package_shows_no_git_lines_and_never_runs_git(monkeypatch, tmp_path):
+    from network_lab_mcp import execution_context as ec
+
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a))
+    try:
+        # An explicit NETWORK_LAB_HOME source must not change the answer.
+        ec.reset_context_for_testing(_context_for(ec.MODE_PACKAGE_INSTALLED, ec.SOURCE_EXPLICIT, tmp_path))
+        text = climain.render_version_info()
+    finally:
+        ec.reset_context_for_testing(None)
+    assert "  Installation:  Installed package" in text
+    assert "Git commit:" not in text and "Git branch:" not in text
+    assert "Author:" not in text
+    assert calls == []
+
+
+def test_source_checkout_with_explicit_home_still_shows_git(monkeypatch, tmp_path):
+    from network_lab_mcp import execution_context as ec
+
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout="abc1234\n", stderr="")
+    )
+    try:
+        ec.reset_context_for_testing(_context_for(ec.MODE_SOURCE_CHECKOUT, ec.SOURCE_EXPLICIT, tmp_path))
+        text = climain.render_version_info()
+    finally:
+        ec.reset_context_for_testing(None)
+    assert "  Installation:  Source checkout" in text
+    assert "  Git commit:    abc1234" in text
+    assert "  Git branch:    abc1234" in text
+
+
+def test_undeterminable_installation_is_unknown_without_git(monkeypatch):
+    from network_lab_mcp import execution_context as ec
+
+    def boom(*a, **k):
+        raise ec.ContextResolutionError("inconsistent")
+
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(ec, "current_context_or_none", lambda: None)
+    monkeypatch.setattr(ec, "detect_installation", boom)
+    text = climain.render_version_info()
+    assert "  Installation:  Unknown" in text
+    assert "Git commit:" not in text
+    assert calls == []

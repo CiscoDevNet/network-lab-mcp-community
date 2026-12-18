@@ -38,7 +38,7 @@ if __license__ == "unavailable":
 # put it; this constant is the single source of truth for it instead of a
 # second copy living in cli/main.py. Set it to the release date (YYYY-MM-DD)
 # when a version is released.
-__release_date__ = "2026-11-02"
+__release_date__ = "2026-12-18"
 
 try:
     # The MCP SDK is a required (never optional) runtime dependency -- see

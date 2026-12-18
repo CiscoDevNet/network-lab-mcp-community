@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.0 — 2026-12-18
+
 ### Added
 - **Package installation alongside the Source Checkout.** Two installation modes (Source Checkout, Package Installed)
   with a single execution context resolved per process: `NETWORK_LAB_HOME`, then a verified editable checkout, then
@@ -28,6 +30,9 @@
 - Packaged public defaults and a wheel/sdist that exclude `lab/`, `logs/`, tests and private data.
 
 ### Changed
+- `show version` now shows **Installation** (`Source checkout` or `Installed package`) and no longer shows **Author**.
+  **Git commit** and **Git branch** are shown, and git is queried, only for a Source checkout. Package metadata (author,
+  license) is unchanged.
 - Documentation: updating a pipx install from Git uses `pipx install --force git+<repository URL>` (`pipx upgrade` does not update Git installs and is reserved for a future package-index install); existing lab data is kept.
 - Documentation and tests only: command links after pipx/Source Checkout lifecycle operations, tmux version notes, what Terminal
   Recording does and does not detect about its source log, and safe test execution. The Recording test helper now waits for the

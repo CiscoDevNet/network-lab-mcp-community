@@ -138,11 +138,11 @@ exist at that grammar position:
 network-lab# show version
 Network Lab MCP
 
-  Version:       0.3.0
-  Release date:  2026-11-02
+  Version:       0.4.0
+  Release date:  2026-12-18
+  Installation:  Source checkout
   Git commit:    abc1234
   Git branch:    main
-  Author:        Eitaro Uemura
   License:       Apache-2.0
   Python:        3.12.3
   Platform:      Linux
@@ -156,7 +156,13 @@ network-lab(config)# show version
 % Invalid input detected at '^' marker.
 ```
 
-- **Version**, **Author**, and **License** are read from installed package
+- **Installation** is `Source checkout` or `Installed package`, taken from the
+  existing execution-context installation detection (it is independent of
+  how the Data Root was chosen, so an explicit `NETWORK_LAB_HOME` or the
+  current directory being a Git repository changes nothing). If the
+  installation type cannot be determined it prints `Unknown`. An Installed
+  package shows no **Git commit**/**Git branch** lines and never runs git.
+- **Version** and **License** are read from installed package
   metadata (`pyproject.toml` is their single source of truth, via
   `importlib.metadata`) — never a second hard-coded copy.
 - **Release date** is a small constant in `network_lab_mcp/__init__.py`
@@ -164,7 +170,7 @@ network-lab(config)# show version
   it; it is a separate concept from **Version** (a release date is not a
   version identifier). It holds the release date (`YYYY-MM-DD`) of the installed
   version.
-- **Git commit** and **Git branch** are both resolved dynamically
+- **Git commit** and **Git branch** (Source checkout only) are both resolved dynamically
   (`git rev-parse --short HEAD` / `git rev-parse --abbrev-ref HEAD` against
   the repository checkout) every time the command runs — neither is ever
   hard-coded to whatever revision/branch happened to be current when a
@@ -177,7 +183,7 @@ network-lab(config)# show version
   running the CLI, and **Platform** is `platform.system()` (`Linux`/
   `Darwin`/`Windows`) — never hard-coded version/OS strings.
 - **MCP SDK** is the installed `mcp` package's own version (via
-  `importlib.metadata`, the same mechanism **Version**/**Author**/
+  `importlib.metadata`, the same mechanism **Version**/
   **License** use) — it is a required runtime dependency, so this is
   reliable whenever Network Lab MCP itself runs at all.
 
