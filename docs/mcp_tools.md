@@ -39,8 +39,10 @@ the active topology" below.
 
 ## get_active_topology()
 
-**Purpose**: answer "where should I work?" — return the currently active lab
-topology.
+**Purpose**: answer "where should I work?" — return the structure of the
+active lab: its devices and the links between them. It returns no rules,
+tasks, scenarios, or reference knowledge; for those, use
+[`get_execution_instructions()`](#get_execution_instructions).
 
 **Arguments**: none.
 
@@ -84,7 +86,10 @@ topology's device names cannot be safely mapped to terminal sessions.
 
 **Purpose**: answer "what rules must I follow, what must I accomplish, and
 what reusable knowledge is available?" — return principles, the active
-scenario, and the active references together.
+scenario, and the active references together. It does not return the lab's
+devices or links; for those, use [`get_active_topology()`](#get_active_topology).
+The two tools return no overlapping data and are normally used together at the
+start of a task.
 
 **Arguments** (all optional; with none, behavior is unchanged):
 
@@ -312,7 +317,9 @@ above, or an unsupported key name is given in `keys`.
 **Purpose**: capture recent terminal output for a device, so the caller can
 see the current prompt, command output, a password/interactive prompt,
 paging state, configuration-mode/administrative-mode transitions, or
-unexpected errors.
+unexpected errors. Without `recording` this only reads. The optional
+`recording` argument is a separate control for saving terminal output to a
+file; ordinary command results do not need it.
 
 **Arguments**:
 

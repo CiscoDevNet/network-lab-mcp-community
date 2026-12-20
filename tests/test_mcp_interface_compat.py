@@ -32,10 +32,20 @@ def _normalized(entry):
     return {**entry, "description": " ".join(entry["description"].split())}
 
 
+# Descriptions deliberately clarified after the baseline (wording only; schemas stay pinned).
+DESCRIPTION_CLARIFIED = {"get_active_topology", "get_execution_instructions"}
+
+
 def test_six_tools_are_identical_to_baseline():
     now = current()
     for name in BASELINE:
-        if name != "terminal_read":
+        if name == "terminal_read":
+            continue
+        if name in DESCRIPTION_CLARIFIED:
+            assert {k: v for k, v in now[name].items() if k != "description"} == {
+                k: v for k, v in BASELINE[name].items() if k != "description"
+            }, name
+        else:
             assert _normalized(now[name]) == _normalized(BASELINE[name]), name
 
 
@@ -47,3 +57,15 @@ def test_terminal_read_only_gains_optional_recording():
         assert new["input"]["properties"][key] == value  # name, type, default unchanged
     assert set(new["input"]["properties"]) - set(old["input"]["properties"]) == {"recording"}
     assert new["input"]["properties"]["recording"]["default"] is None
+
+
+CURRENT = json.loads((Path(__file__).parent / "fixtures" / "mcp_current_descriptions.json").read_text())
+
+
+def test_clarified_descriptions_are_pinned():
+    """The three deliberately clarified descriptions are pinned to their current
+    wording (whitespace-normalized), so any further change must be intentional."""
+    now = current()
+    assert set(CURRENT) == {"get_active_topology", "get_execution_instructions", "terminal_read"}
+    for name, expected in CURRENT.items():
+        assert " ".join(now[name]["description"].split()) == expected, name

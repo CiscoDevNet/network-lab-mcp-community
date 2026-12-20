@@ -41,10 +41,15 @@ mcp = MCPServer("network-lab-mcp", version=__version__)
 
 @mcp.tool()
 def get_active_topology() -> dict:
-    """Return the currently active lab topology: where the work is performed and
-    which devices and links exist. Settings and the topology YAML are reloaded
-    from disk on every call, so editing lab/settings.yaml takes effect
-    immediately without restarting this server."""
+    """Return the structure of the active lab: its devices (name, type, and
+    committed Layer-3 interfaces when available) and the links between them.
+    Use it to learn which devices exist and how they connect, and to choose
+    valid `device` names for the terminal_* tools. It returns no rules, tasks
+    or knowledge: for how to behave, what to accomplish and which scenario or
+    reference applies, call get_execution_instructions. Never includes
+    access-info. Settings and the topology YAML are reloaded from disk on
+    every call, so editing lab/settings.yaml takes effect immediately without
+    restarting this server."""
     try:
         return lab.get_active_topology()
     except lab.LabConfigError as exc:
@@ -56,9 +61,12 @@ def get_execution_instructions(
     inspect_scenarios: list[str] | None = None,
     inspect_references: list[str] | None = None,
 ) -> dict:
-    """Return the operating principles, the active scenario, and the active
-    reference knowledge for the current task: how to behave, what to
-    accomplish, and what reusable knowledge is available. Also returns
+    """Return the guidance for doing the work, not the lab's structure: the
+    operating principles (how to behave), the active scenario (what to
+    accomplish), and the active reference knowledge (what reusable knowledge
+    is available) for the current task. For the devices and links themselves,
+    call get_active_topology; the two tools return no overlapping data and
+    are normally used together at the start of a task. Also returns
     metadata-only catalogs (name + description) of every stored scenario
     and reference, so existing knowledge can be discovered and reused.
     Optional `inspect_scenarios` / `inspect_references` (lists of stored
@@ -132,10 +140,12 @@ def terminal_read(
     lines: int = terminal.DEFAULT_READ_LINES,
     recording: dict[str, Any] | None = None,
 ) -> dict:
-    """Without `recording`, this is the ordinary read: capture recent terminal
-    output for a device so the caller can inspect the current prompt, command
-    output, a password/interactive prompt, paging state, or unexpected
-    errors. `lines` limits how much recent scrollback is returned (default
+    """Ordinary use (omit `recording`): capture recent terminal output for a
+    device so the caller can inspect the current prompt, command output, a
+    password/interactive prompt, paging state, or unexpected errors. This
+    only reads. The optional `recording` argument is a separate control for
+    saving output to a file, described below; ordinary command results do not
+    need it. `lines` limits how much recent scrollback is returned (default
     100); the underlying tmux session retains a much larger history buffer.
     The device must still be present in the active topology, reloaded from
     disk on every call.
