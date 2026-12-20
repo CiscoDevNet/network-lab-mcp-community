@@ -3,8 +3,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """The external MCP interface must stay compatible with baseline 60d3a4c
 (the fixture is that commit's tool list): seven tools, six of them identical
-in name, description, input and output schema; terminal_read keeps device and
-lines unchanged and only gains the optional `recording` object."""
+in name, input and output schema; four of those also keep the baseline
+description, while the descriptions of get_active_topology and
+get_execution_instructions were deliberately clarified. terminal_read keeps
+device and lines unchanged and only gains the optional `recording` object.
+The three clarified descriptions (those two and terminal_read) are pinned
+separately by fixtures/mcp_current_descriptions.json."""
 
 from __future__ import annotations
 
